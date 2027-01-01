@@ -2,7 +2,14 @@ import type { Engine } from 'noa-engine'
 import type { WorldSave } from '../saves/worldSave'
 import { defaultRenderDistanceChunks } from '../world/streamSettings'
 
-export function showHud(noa: Engine, world: WorldSave, getChunkCount: () => number, getSaveWarning: () => string, showPosition: () => boolean): void {
+export function showHud(
+    noa: Engine,
+    world: WorldSave,
+    getChunkCount: () => number,
+    getSaveWarning: () => string,
+    showPosition: () => boolean,
+    getModeLabel: () => string = () => 'Survival',
+): void {
     const { name, seed, chunkSize } = world
     const hud = document.getElementById('hud') as HTMLDivElement | null
     setInterval(() => {
@@ -11,7 +18,7 @@ export function showHud(noa: Engine, world: WorldSave, getChunkCount: () => numb
         const pos = showPosition() ? noa.entities.getPositionData(noa.playerEntity)?.position : null
         const renderDistance = world.renderDistance ?? defaultRenderDistanceChunks(chunkSize)
         el.textContent =
-            `${name} · Survival\nSeed ${seed} · ${chunkSize}³ · render distance ${renderDistance} chunks · loaded ${getChunkCount()}\n` +
+            `${name} · ${getModeLabel()}\nSeed ${seed} · ${chunkSize}³ · render distance ${renderDistance} chunks · loaded ${getChunkCount()}\n` +
             (pos ? `pos ${pos[0].toFixed(1)} ${pos[1].toFixed(1)} ${pos[2].toFixed(1)}` : '') + getSaveWarning()
     }, 100)
 }

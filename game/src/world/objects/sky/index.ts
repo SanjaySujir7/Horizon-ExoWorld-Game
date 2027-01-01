@@ -1,5 +1,4 @@
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial'
-import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { Color3 } from '@babylonjs/core/Maths/math.color'
 import { Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
@@ -27,8 +26,6 @@ const BLACK_HOLE_HALF_SIZE = Math.tan((20 * Math.PI) / 180)
 const PLANET_DIRECTION = new Vector3(0.18, 0.25, -0.95).normalize()
 const PLANET_HALF_SIZE = Math.tan((6.5 * Math.PI) / 180)
 
-const skyAsset = (file: string) => `${import.meta.env.BASE_URL}textures/sky/${file}`
-
 const vertexSource = `
 precision highp float;
 attribute vec3 position;
@@ -51,7 +48,6 @@ uniform vec3 cloudShadowColor;
 uniform float skyTime;
 uniform sampler2D cloudTexture;
 uniform sampler2D blackHoleTexture;
-uniform sampler2D planetTexture;
 uniform vec3 blackHoleDirection;
 uniform vec3 blackHoleRight;
 uniform vec3 blackHoleUp;
@@ -110,13 +106,14 @@ void main() {
     float holeFacing = dot(dir, blackHoleDirection);
     if (holeFacing > 0.0) {
         vec2 p = vec2(dot(dir, blackHoleRight), dot(dir, blackHoleUp)) / holeFacing / blackHoleHalfSize;
+        // Outer orange atmospheric bloom sits outside the texture patch box so it
+        // fades smoothly to zero with no rectangular clipping edge.
+        float glow = exp(-dot(p * vec2(0.88, 1.25), p * vec2(0.88, 1.25)) * 2.4) * 0.28 * horizonExtinction;
+        sky = screenBlend(sky, vec3(1.0, 0.52, 0.18) * glow);
+
         vec2 aspect = vec2(1.0, 0.75);
         if (abs(p.x) < 1.0 && abs(p.y) < aspect.y) {
             vec2 uv = vec2(p.x * 0.5 + 0.5, (p.y / aspect.y) * 0.5 + 0.5);
-            // Soft outer orange atmospheric bloom around Gargantua.
-            float glow = exp(-dot(p * vec2(0.88, 1.25), p * vec2(0.88, 1.25)) * 2.4) * 0.28 * horizonExtinction;
-            sky = screenBlend(sky, vec3(1.0, 0.52, 0.18) * glow);
-
             vec4 bh = texture2D(blackHoleTexture, uv);
             // Event horizon shadow lifted gently by purple-orange atmospheric haze.
             vec3 coreColor = mix(vec3(0.015, 0.012, 0.025), atmoSky, 0.14);
@@ -126,23 +123,78 @@ void main() {
         }
     }
 
-    // Ringed alien gas giant opposite the black hole, blended like a daytime moon.
+    // Procedural ringed alien gas giant opposite the black hole, blended
+    // into the purple atmosphere like a distant daytime moon.
     float planetFacing = dot(dir, planetDirection);
     if (planetFacing > 0.0) {
         vec2 p = vec2(dot(dir, planetRight), dot(dir, planetUp)) / planetFacing / planetHalfSize;
-        if (abs(p.x) < 1.0 && abs(p.y) < 1.0) {
-            vec2 uv = p * 0.5 + 0.5;
-            float halo = exp(-dot(p, p) * 2.8) * 0.16 * horizonExtinction;
-            sky = screenBlend(sky, vec3(0.34, 0.60, 0.78) * halo);
+        if (abs(p.x) < 1.38 && abs(p.y) < 0.90) {
+            float pt = -0.30;
+            float pct = cos(pt);
+            float pst = sin(pt);
+            vec2 pq = vec2(p.x * pct + p.y * pst, -p.x * pst + p.y * pct);
+            float pr = length(pq);
+            float bodyR = 0.36;
 
-            vec4 pl = texture2D(planetTexture, uv);
-            float alpha = smoothstep(0.10, 0.48, pl.a) * horizonExtinction;
-            float lum = dot(pl.rgb, vec3(0.299, 0.587, 0.114));
+            // Delicate continuous dust ring sheet with fine irregular ringlets
+            // and a single subtle Cassini division (no chunky uniform hoops).
+            float ringR = length(vec2(pq.x, pq.y / 0.23));
+            float ringEnv = smoothstep(0.49, 0.54, ringR) * (1.0 - smoothstep(1.06, 1.24, ringR));
+            float innerFade = mix(0.42, 1.0, smoothstep(0.49, 0.64, ringR));
+            float cassini = 1.0 - 0.88 * exp(-pow((ringR - 0.86) / 0.018, 2.0));
+            float encke = 1.0 - 0.48 * exp(-pow((ringR - 1.01) / 0.008, 2.0));
+            float rNoise1 = texture2D(cloudTexture, vec2(ringR * 2.4, 0.17)).r;
+            float rNoise2 = texture2D(cloudTexture, vec2(ringR * 5.6 + 0.31, 0.53)).g;
+            float fineRings = 0.58 + 0.42 * (rNoise1 * 0.65 + rNoise2 * 0.35);
+            vec3 ringAlbedo = mix(vec3(0.84, 0.76, 0.72), vec3(0.66, 0.68, 0.78), smoothstep(0.55, 1.15, ringR))
+                * (0.85 + 0.30 * rNoise2);
+            float backRing = smoothstep(-0.012, 0.012, pq.y);
+            // Soft shadow cast by the planet onto the back side of the rings.
+            float ringShadow = 1.0 - backRing * (1.0 - smoothstep(bodyR * 0.82, bodyR * 1.18, pq.x + 0.08))
+                * smoothstep(-bodyR, bodyR * 0.3, pq.x) * 0.72;
+            vec3 ringLit = mix(atmoSky, ringAlbedo * ringShadow, 0.68);
+            float ringAlpha = ringEnv * innerFade * cassini * encke * fineRings * 0.62 * horizonExtinction;
 
-            vec3 graded = mix(pl.rgb, atmoSky * 1.15, 0.28);
-            float litWeight = smoothstep(0.03, 0.38, lum);
-            sky = mix(sky, mix(atmoSky, graded, 0.32), alpha * 0.52);
-            sky = screenBlend(sky, graded * alpha * litWeight * 0.78);
+            // Back half of the rings sits behind the planet sphere.
+            sky = mix(sky, ringLit, ringAlpha * backRing);
+
+            // Softly banded gas giant sphere using spherical cloud noise (no hard stripes).
+            if (pr < bodyR) {
+                float nz = sqrt(max(0.0, bodyR * bodyR - pr * pr));
+                vec3 normal = normalize(vec3(pq.x, pq.y, nz));
+                vec3 lightDir = normalize(vec3(-0.78, 0.24, 0.58));
+                float ndl = max(0.0, dot(normal, lightDir));
+                float lit = smoothstep(-0.06, 0.82, ndl);
+
+                // Spherical latitude + subtle swirling clouds.
+                float lat = asin(clamp(normal.y, -1.0, 1.0)) / 3.14159 + 0.5;
+                float lon = atan(normal.x, normal.z) / TAU + 0.5;
+                float turb = texture2D(cloudTexture, vec2(lon * 1.5 + skyTime * 0.001, lat * 2.2)).r;
+                float broad = texture2D(cloudTexture, vec2(0.27, lat * 1.8 + turb * 0.14)).r;
+                float detail = texture2D(cloudTexture, vec2(lon * 2.2 + 0.19, lat * 4.5 + turb * 0.22)).g;
+                float band = broad * 0.65 + detail * 0.35;
+
+                // Subtle, natural alien gas giant palette (muted slate-teal, pale dust-cream, soft mauve).
+                vec3 colDark = vec3(0.32, 0.42, 0.56);
+                vec3 colMid = vec3(0.54, 0.60, 0.70);
+                vec3 colLight = vec3(0.80, 0.75, 0.78);
+                vec3 albedo = mix(colDark, colMid, smoothstep(0.24, 0.56, band));
+                albedo = mix(albedo, colLight, smoothstep(0.52, 0.84, band));
+                // Subtle polar darkening like Saturn/Jupiter.
+                float polar = smoothstep(0.28, 0.48, abs(lat - 0.5));
+                albedo = mix(albedo, vec3(0.30, 0.38, 0.50), polar * 0.45);
+
+                // Gentle sunlit curve glow without a cartoon bubble outline.
+                float fresnel = pow(1.0 - normal.z, 3.0);
+                vec3 litCol = albedo * (0.62 + 0.50 * lit) + vec3(0.92, 0.68, 0.52) * fresnel * lit * 0.24;
+                // Dark side melts straight into atmoSky (daytime-moon aerial perspective).
+                vec3 planetCol = mix(atmoSky, litCol, mix(0.08, 0.88, lit));
+                float edge = (1.0 - smoothstep(bodyR - 0.014, bodyR, pr)) * horizonExtinction;
+                sky = mix(sky, planetCol, edge);
+            }
+
+            // Front half of the rings sweeps delicately across the planet's lower face.
+            sky = mix(sky, ringLit, ringAlpha * (1.0 - backRing));
         }
     }
 
@@ -191,7 +243,7 @@ export function startAlienSky(noa: Engine): void {
             'planetUp',
             'planetHalfSize',
         ],
-        samplers: ['cloudTexture', 'blackHoleTexture', 'planetTexture'],
+        samplers: ['cloudTexture', 'blackHoleTexture'],
         needAlphaBlending: false,
         needAlphaTesting: false,
     })
@@ -204,13 +256,9 @@ export function startAlienSky(noa: Engine): void {
 
     const cloudTexture = createCloudTexture(scene)
     const blackHoleTexture = createBlackHoleTexture(scene)
-    const planetTexture = new Texture(skyAsset('ringed-planet.png'), scene, true, true, Texture.TRILINEAR_SAMPLINGMODE)
-    planetTexture.wrapU = Texture.CLAMP_ADDRESSMODE
-    planetTexture.wrapV = Texture.CLAMP_ADDRESSMODE
 
     material.setTexture('cloudTexture', cloudTexture)
     material.setTexture('blackHoleTexture', blackHoleTexture)
-    material.setTexture('planetTexture', planetTexture)
     material.setColor3('topColor', new Color3(...SKY_TOP_COLOR))
     material.setColor3('midColor', new Color3(...SKY_MID_COLOR))
     material.setColor3('horizonColor', new Color3(...SKY_HORIZON_COLOR))

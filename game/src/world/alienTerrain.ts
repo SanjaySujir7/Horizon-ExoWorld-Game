@@ -2,6 +2,7 @@ import { createNoise2D, type NoiseFunction2D } from 'simplex-noise'
 import { BLOCK } from './blocks'
 import { biomes, strata, terrain as cfg } from './terrainConfig'
 import { createLumoraTrees } from './objects/lumoraTree'
+import { createBiomeFeatures } from './objects/biomeFeatures'
 import type { ChunkFill } from './worldgen'
 
 function field(seed: number, salt: number): NoiseFunction2D {
@@ -112,6 +113,9 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
     const lumora = withLumoraTrees
         ? createLumoraTrees(seed, (x, z) => columnAtWith(treeLattice, x, z), cfg.maxY)
         : null
+    const features = withLumoraTrees
+        ? createBiomeFeatures(seed, (x, z) => columnAtWith(treeLattice, x, z), cfg.maxY)
+        : null
 
     function fillTerrain(x: number, y: number, z: number, size: number): ChunkFill {
         if (y > cfg.maxY || y + size <= cfg.minY) return { fill: BLOCK.air, voxels: null }
@@ -162,11 +166,24 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
 
     function fillChunk(x: number, y: number, z: number, size: number): ChunkFill {
         const terrain = fillTerrain(x, y, z, size)
-        if (!lumora) return terrain
-        const trees = lumora.treesInChunk(x, y, z, size)
-        if (!trees.length) return terrain
-        const voxels = terrain.voxels ?? new Uint16Array(size ** 3).fill(terrain.fill)
-        return lumora.stampChunk(voxels, x, y, z, size, trees) ? { fill: -1, voxels } : terrain
+        let voxels = terrain.voxels
+        let changed = false
+
+        if (lumora) {
+            const trees = lumora.treesInChunk(x, y, z, size)
+            if (trees.length) {
+                if (!voxels) voxels = new Uint16Array(size ** 3).fill(terrain.fill)
+                if (lumora.stampChunk(voxels, x, y, z, size, trees)) changed = true
+            }
+        }
+        if (features) {
+            const found = features.featuresInChunk(x, y, z, size)
+            if (found.length) {
+                if (!voxels) voxels = new Uint16Array(size ** 3).fill(terrain.fill)
+                if (features.stampChunk(voxels, x, y, z, size, found)) changed = true
+            }
+        }
+        return changed && voxels ? { fill: -1, voxels } : terrain
     }
     return {
         heightAt: (x: number, z: number) => columnAt(x, z).height,

@@ -34,6 +34,46 @@ const faceColours: Record<string, number> = {
     voidstone_side: colours.voidstone,
     lumora_wood_top: colours.lumora_wood,
 }
+
+const blockColourById = new Map<number, number>(
+    (Object.keys(colours) as SolidBlockKey[]).map(key => [BLOCK[key], colours[key]]),
+)
+
+const blockKeyById = new Map<number, SolidBlockKey>(
+    (Object.keys(colours) as SolidBlockKey[]).map(key => [BLOCK[key], key]),
+)
+
+/** Returns the representative RGB hex colour for a solid block ID. */
+export function getBlockColor(blockID: number): number {
+    return blockColourById.get(blockID) ?? 0x808088
+}
+
+/** Returns a human-readable display name for a solid block ID. */
+export function getBlockName(blockID: number): string {
+    const key = blockKeyById.get(blockID)
+    if (!key) return ''
+    return key.split('_').map(part => part[0].toUpperCase() + part.slice(1)).join(' ')
+}
+
+/** Returns the side texture URL for a solid block ID, if one exists. */
+export function getBlockTexture(blockID: number): string | undefined {
+    const key = blockKeyById.get(blockID)
+    if (!key) return undefined
+    const sideMat = faceMaterials[key]?.[2] ?? key
+    return materialTextures[sideMat]
+}
+
+/** Returns `[top, bottom, side]` texture URLs for a solid block ID. */
+export function getBlockFaceTextures(blockID: number): [string, string, string] | undefined {
+    const key = blockKeyById.get(blockID)
+    if (!key) return undefined
+    const faces = faceMaterials[key]
+    const top = materialTextures[faces?.[0] ?? key]
+    const bottom = materialTextures[faces?.[1] ?? key]
+    const side = materialTextures[faces?.[2] ?? key]
+    if (!top || !bottom || !side) return undefined
+    return [top, bottom, side]
+}
 const materialColours: Record<string, number> = { ...colours, ...faceColours }
 const materialTextures: Record<string, string | undefined> = MATERIAL_TEXTURES
 

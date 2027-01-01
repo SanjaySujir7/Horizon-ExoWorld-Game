@@ -15,6 +15,12 @@ import { enableBlockOutline } from '../player/blockOutline'
 import { enableFootsteps } from '../audio/footsteps'
 import { recordDig } from '../world/dugBlocks'
 import { enableLuminousGrass } from '../world/objects/luminousGrass'
+import { createHotbar } from '../ui/hotbar'
+import { createDroppedItems } from '../player/droppedItems'
+import { enableSquarePlayerShadow } from '../player/blockShadow'
+import { enablePlacing } from '../player/placing'
+import { enableAstronautCharacter } from '../player/astronaut'
+import { enableGameMode } from './gameMode'
 
 // Noa's chunk pipeline defaults are conservative (5ms/tick, 3ms/render, 50
 // pending chunks). These raise the per-frame CPU budget so the world fills in
@@ -24,6 +30,12 @@ const MAX_PROCESSING_PER_RENDER = 8               // ms
 const MAX_CHUNKS_PENDING = 300
 // With NOA's default player mass and gravity this clears one block, but not two.
 const PLAYER_JUMP_IMPULSE = 7.5
+// Classic Minecraft speeds (blocks/s).
+const PLAYER_WALK_SPEED = 4.317
+const PLAYER_SPRINT_SPEED = 8.0
+const PLAYER_WALK_FORCE = 28
+const PLAYER_SPRINT_FORCE = 60
+const SPRINT_FOV_BOOST = 0.11 // radians (~6.3°), subtle Minecraft-style sprint kick
 
 export function startWorld(key: string, world: WorldSave): void {
     const { seed, chunkSize, player, generatorVersion } = world
@@ -46,6 +58,40 @@ export function startWorld(key: string, world: WorldSave): void {
     movement.airJumps = 0
     movement.jumpTime = 0
     movement.jumpImpulse = PLAYER_JUMP_IMPULSE
+    movement.airMoveMult = 0.72
+    movement.maxSpeed = PLAYER_WALK_SPEED
+    movement.moveForce = PLAYER_WALK_FORCE
+    noa.inputs.bind('sprint', 'ShiftLeft', 'ShiftRight')
+    let shiftHeld = false
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.key === 'Shift') shiftHeld = true
+    }, { capture: true })
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.key === 'Shift') shiftHeld = false
+    }, { capture: true })
+    window.addEventListener('blur', () => { shiftHeld = false })
+    const cam = noa.rendering.getScene().activeCamera
+    const baseFov = cam ? cam.fov : 0.8
+    let currentFov = baseFov
+    const engineEvents = noa as unknown as {
+        on(event: 'tick' | 'beforeRender', listener: (dt: number) => void): void
+    }
+    const gameMode = enableGameMode(noa)
+    engineEvents.on('tick', () => {
+        if (gameMode.isFlying()) return
+        const sprinting = !!(noa.inputs.state.sprint || shiftHeld)
+        movement.maxSpeed = sprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED
+        movement.moveForce = sprinting ? PLAYER_SPRINT_FORCE : PLAYER_WALK_FORCE
+    })
+    engineEvents.on('beforeRender', (dtMs: number) => {
+        if (!cam) return
+        const body = noa.entities.getPhysicsBody(noa.playerEntity)
+        const moving = body ? Math.hypot(body.velocity[0], body.velocity[2]) > 2.5 : false
+        const targetFov = (noa.inputs.state.sprint || shiftHeld) && moving ? baseFov + SPRINT_FOV_BOOST : baseFov
+        const alpha = Math.min(1, (dtMs / 1000) * 10)
+        currentFov += (targetFov - currentFov) * alpha
+        cam.fov = currentFov
+    })
     if (player) {
         noa.camera.heading = player.heading
         noa.camera.pitch = player.pitch
@@ -63,13 +109,24 @@ export function startWorld(key: string, world: WorldSave): void {
     const edits = world.dugBlocks ??= {}
     const getChunkCount = startChunkStreaming(noa, seed, generatorVersion, edits)
     const refreshGrass = generatorVersion !== 1 ? enableLuminousGrass(noa, seed) : () => {}
+    const hotbar = createHotbar()
+    const drops = createDroppedItems(noa, (blockID) => { hotbar.add(blockID) })
     const autosave = startAutosave(noa, key, world)
-    enableDigging(noa, (x, y, z) => {
+    enableDigging(noa, (x, y, z, blockID) => {
         autosave.markChunkDirty(recordDig(edits, chunkSize, x, y, z))
+        drops.spawn(x, y, z, blockID)
         refreshGrass()
-    })
+    }, gameMode.isCreative)
+    enablePlacing(noa, hotbar, () => {
+        refreshGrass()
+    }, gameMode.isCreative)
     enableFootsteps(noa)
     enableBlockOutline(noa)
+    enableSquarePlayerShadow(noa)
+    enableAstronautCharacter(noa)
     const showPosition = setupPauseMenu(noa, world, autosave)
-    showHud(noa, world, getChunkCount, autosave.getWarning, showPosition)
+    showHud(
+        noa, world, getChunkCount, autosave.getWarning, showPosition,
+        () => gameMode.isCreative() ? (gameMode.isFlying() ? 'Creative · Flying' : 'Creative') : 'Survival',
+    )
 }
