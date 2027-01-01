@@ -1,6 +1,7 @@
 import type { Engine } from 'noa-engine'
 import type { GeneratorVersion } from './generatorVersion'
 import { MATERIAL_TEXTURES } from './blockTextures'
+import { createLuminousGrassMesh } from './objects/luminousGrass'
 
 export const AIR = 0
 export const STONE = 1
@@ -13,9 +14,12 @@ export const BLOCK = {
     voidstone: 5, regolith: 6, stratastone: 7, deepstone: 8, abyssal_slate: 9,
     corestone: 10, basalt: 11, pale_shale: 12,
     lumora_wood: 13, lumora_leaves: 14,
+    luminous_tuft: 15,
 } as const
 
-const colours: Record<Exclude<keyof typeof BLOCK, 'air'>, number> = {
+type SolidBlockKey = Exclude<keyof typeof BLOCK, 'air' | 'luminous_tuft'>
+
+const colours: Record<SolidBlockKey, number> = {
     exostone: 0x53505f, exosoil: 0x64446f, luminous_grass: 0x46c8b4,
     voidstone: 0x292630, crimson_sand: 0xb85b43, regolith: 0x817581,
     stratastone: 0x786d83, deepstone: 0x343342, abyssal_slate: 0x25232e,
@@ -59,6 +63,12 @@ export function registerBlocks(noa: Engine, version: GeneratorVersion): void {
         for (const key of Object.keys(colours) as (keyof typeof colours)[]) {
             noa.registry.registerBlock(BLOCK[key], { material: faceMaterials[key] ?? key })
         }
+        // Decorative non-solid grass tuft placed exclusively in Luminous Valley.
+        noa.registry.registerBlock(BLOCK.luminous_tuft, {
+            solid: false,
+            opaque: false,
+            blockMesh: createLuminousGrassMesh(noa),
+        })
         return
     }
     noa.registry.registerMaterial('stone', { color: [0.55, 0.55, 0.58] })

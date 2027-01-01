@@ -32,6 +32,15 @@ function smooth(edge: number, value: number): number {
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
+// Fast deterministic integer hash for scattering biome grass tufts.
+function scatterHash(seed: number, x: number, z: number): number {
+    let h = Math.imul(x, 374761393) + Math.imul(z, 668265263) + Math.imul(seed, 1442695041)
+    h = Math.imul(h ^ (h >>> 13), 1274126177)
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
+const LUMINOUS_GRASS_DENSITY = 0.10
+
 export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, withLumoraTrees = false) {
     const continent = field(seed, 1), erosion = field(seed, 2), detail = field(seed, 3)
     const region = field(seed, 4), ridge = field(seed, 5), warp = field(seed, 6)
@@ -116,7 +125,7 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
     function fillTerrain(x: number, y: number, z: number, size: number): ChunkFill {
         if (y > cfg.maxY || y + size <= cfg.minY) return { fill: BLOCK.air, voxels: null }
         const grid = terrainLattice(x, z, size)
-        if (grid.nodes.every(n => n.height < y) && y > cfg.coreTop + 1) return { fill: BLOCK.air, voxels: null }
+        if (grid.nodes.every(n => n.height + 1 < y) && y > cfg.coreTop + 1) return { fill: BLOCK.air, voxels: null }
         const top = y + size - 1
         if (y >= strata[0].bottom + cfg.boundaryVariation &&
             grid.nodes.every(n => Math.floor(n.height) - cfg.subsurfaceMax > top) && top < cfg.maxY - cfg.subsurfaceMax) {
@@ -162,11 +171,40 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
 
     function fillChunk(x: number, y: number, z: number, size: number): ChunkFill {
         const terrain = fillTerrain(x, y, z, size)
-        if (!lumora) return terrain
-        const trees = lumora.treesInChunk(x, y, z, size)
-        if (!trees.length) return terrain
-        const voxels = terrain.voxels ?? new Uint16Array(size ** 3).fill(terrain.fill)
-        return lumora.stampChunk(voxels, x, y, z, size, trees) ? { fill: -1, voxels } : terrain
+        let voxels = terrain.voxels
+        let changed = false
+
+        // Stamp trees first so trunks/roots win over decorative grass tufts.
+        if (lumora) {
+            const trees = lumora.treesInChunk(x, y, z, size)
+            if (trees.length) {
+                if (!voxels) voxels = new Uint16Array(size ** 3).fill(terrain.fill)
+                if (lumora.stampChunk(voxels, x, y, z, size, trees)) changed = true
+            }
+        }
+
+        // Scatter alien grass tufts deterministically from the world seed,
+        // strictly on Luminous Valley ground (luminous_grass).
+        if (y <= cfg.maxY && y + size > cfg.coreTop + 1) {
+            const grid = terrainLattice(x, z, size)
+            const top = y + size - 1
+            for (let i = 0; i < size; i++) for (let k = 0; k < size; k++) {
+                const col = grid.columns[i * size + k] ??= column(grid, i, k)
+                if (col.biome.surface !== BLOCK.luminous_grass) continue
+                const grassY = col.height + 1
+                if (grassY < y || grassY > top) continue
+                if (scatterHash(seed, x + i, z + k) >= LUMINOUS_GRASS_DENSITY) continue
+                if (!voxels) voxels = new Uint16Array(size ** 3).fill(terrain.fill)
+                const index = (i * size + grassY - y) * size + k
+                if (voxels[index] !== BLOCK.air) continue
+                // Guard against placing tufts on anything other than luminous_grass.
+                if (grassY - 1 >= y && voxels[index - size] !== BLOCK.luminous_grass) continue
+                voxels[index] = BLOCK.luminous_tuft
+                changed = true
+            }
+        }
+
+        return changed && voxels ? { fill: -1, voxels } : terrain
     }
     return {
         heightAt: (x: number, z: number) => columnAt(x, z).height,
