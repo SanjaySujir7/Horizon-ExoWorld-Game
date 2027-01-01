@@ -57,7 +57,11 @@
         <h2 id="pause-title">Game paused</h2>
         <fieldset>
             <legend>Display</legend>
-            <label>Render distance <select id="render-distance"></select></label>
+            <label class="range-setting" for="render-distance">
+                <span>Render distance</span>
+                <output id="render-distance-value" for="render-distance"></output>
+                <input type="range" id="render-distance" step="1" />
+            </label>
             <label>Show FPS <input type="checkbox" id="show-fps" checked /></label>
             <label>Show position <input type="checkbox" id="show-position" checked /></label>
         </fieldset>

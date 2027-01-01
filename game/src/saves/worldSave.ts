@@ -1,5 +1,5 @@
-import { CURRENT_GENERATOR, type GeneratorVersion } from '../world/generatorVersion'
-import { renderDistances } from '../world/streamSettings'
+import { SUPPORTED_GENERATORS, type GeneratorVersion } from '../world/generatorVersion'
+import { normalizeRenderDistance } from '../world/streamSettings'
 import { isDugBlocks, type DugBlocks } from '../world/dugBlocks'
 
 const PREFIX = 'horizon-craft:world:v1:'
@@ -16,6 +16,7 @@ export type WorldSave = {
     name: string
     seed: number
     chunkSize: number
+    /** Horizontal render radius in chunks. Legacy block values are migrated on load. */
     renderDistance?: number
     player: PlayerCheckpoint | null
     dugBlocks?: DugBlocks
@@ -41,8 +42,9 @@ export function loadWorlds(): Map<string, WorldSave> {
                 [16, 24, 32].includes(world.chunkSize) && (world.player === null || isCheckpoint(world.player))) {
                 if (world.generatorVersion === undefined) world.generatorVersion = 1
                 if (world.dugBlocks !== undefined && !isDugBlocks(world.dugBlocks, world.chunkSize)) continue
-                if (!renderDistances.some(distance => distance === world.renderDistance)) delete world.renderDistance
-                if ([1, 2, CURRENT_GENERATOR].includes(world.generatorVersion)) worlds.set(key, world)
+                world.renderDistance = normalizeRenderDistance(world.renderDistance, world.chunkSize)
+                if (world.renderDistance === undefined) delete world.renderDistance
+                if (SUPPORTED_GENERATORS.includes(world.generatorVersion)) worlds.set(key, world)
             }
         } catch (error) {
             if (!(error instanceof SyntaxError)) throw error

@@ -23,6 +23,8 @@ export function findSpawn(seed: number, version: GeneratorVersion): [number, num
             const onGrass = generator.surfaceAt(x, z) === GRASS
             const relief = max - min
             const score = relief + (onGrass ? 0 : 2)
+            const blocked = (score < bestScore || (onGrass && relief <= 1)) && generator.hasTreeAt(x, z)
+            if (blocked) continue
             if (score < bestScore) {
                 bestScore = score
                 best = [x + 0.5, height + 1.01, z + 0.5]

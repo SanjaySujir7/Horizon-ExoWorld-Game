@@ -1,6 +1,6 @@
 import type { Engine } from 'noa-engine'
 import type { WorldSave } from '../saves/worldSave'
-import { chunkDistances, defaultRenderDistance, renderDistances } from '../world/streamSettings'
+import { chunkDistances, defaultRenderDistanceChunks, maxRenderDistanceChunks, MIN_RENDER_DISTANCE_CHUNKS } from '../world/streamSettings'
 import { setDistanceFog } from '../world/distanceFog'
 
 export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: { checkpoint(): boolean; saveSettings(): boolean }): () => boolean {
@@ -10,14 +10,24 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: { checkp
     const position = document.querySelector<HTMLInputElement>('#show-position')!
     const status = document.querySelector<HTMLOutputElement>('#pause-status')!
     const counter = document.getElementById('noa_fps')!
-    const distance = document.querySelector<HTMLSelectElement>('#render-distance')!
-    for (const blocks of renderDistances) distance.add(new Option(`${blocks} blocks`, String(blocks)))
-    distance.value = String(world.renderDistance ?? defaultRenderDistance)
+    const distance = document.querySelector<HTMLInputElement>('#render-distance')!
+    const distanceValue = document.querySelector<HTMLOutputElement>('#render-distance-value')!
+    distance.min = String(MIN_RENDER_DISTANCE_CHUNKS)
+    distance.max = String(maxRenderDistanceChunks(world.chunkSize))
+    const initialDistance = world.renderDistance ?? defaultRenderDistanceChunks(world.chunkSize)
+    distance.value = String(initialDistance)
+    function showDistance(chunks: number): void {
+        distanceValue.value = `${chunks} chunks`
+    }
+    showDistance(initialDistance)
+    distance.addEventListener('input', () => showDistance(Number(distance.value)))
     distance.addEventListener('change', () => {
-        world.renderDistance = Number(distance.value)
-        const { chunkAddDistance, chunkRemoveDistance } = chunkDistances(world.renderDistance, world.chunkSize)
+        const chunks = Number(distance.value)
+        showDistance(chunks)
+        world.renderDistance = chunks
+        const { chunkAddDistance, chunkRemoveDistance } = chunkDistances(chunks, world.chunkSize)
         noa.world.setAddRemoveDistance(chunkAddDistance, chunkRemoveDistance)
-        setDistanceFog(noa, world.renderDistance, world.chunkSize)
+        setDistanceFog(noa, chunks, world.chunkSize)
         status.value = autosave.saveSettings() ? '' : 'Could not save render distance.'
     })
 

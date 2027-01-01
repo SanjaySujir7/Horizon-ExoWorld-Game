@@ -104,10 +104,18 @@ dialog::backdrop { background: #090813cc; }
 #pause-menu legend { padding-inline: .4rem; color: var(--amber); font: bold .85rem ui-monospace, monospace; }
 #pause-menu label { display: flex; align-items: center; justify-content: space-between; gap: .6rem; min-height: 2.6rem; text-align: left; }
 #pause-menu input { accent-color: var(--amber); }
+#pause-menu .range-setting {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: .45rem .6rem;
+    padding: .5rem 0 .6rem;
+}
+#pause-menu .range-setting output { color: var(--amber); font: .85rem ui-monospace, monospace; }
+#render-distance { grid-column: 1 / -1; width: 100%; margin: 0; cursor: pointer; }
 #pause-status { display: block; }
 #world-form { display: grid; gap: .8rem; justify-items: stretch; }
 #world-form label { display: grid; gap: .3rem; text-align: left; font-weight: 600; }
-#world-form input, #world-form select, #render-distance {
+#world-form input, #world-form select {
     min-width: 0;
     padding: .65rem;
     border: 1px solid #8d818f;

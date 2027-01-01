@@ -1,6 +1,7 @@
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise'
 import { BLOCK } from './blocks'
 import { biomes, strata, terrain as cfg } from './terrainConfig'
+import { createLumoraTrees } from './objects/lumoraTree'
 import type { ChunkFill } from './worldgen'
 
 function field(seed: number, salt: number): NoiseFunction2D {
@@ -31,7 +32,7 @@ function smooth(edge: number, value: number): number {
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
-export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale) {
+export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, withLumoraTrees = false) {
     const continent = field(seed, 1), erosion = field(seed, 2), detail = field(seed, 3)
     const region = field(seed, 4), ridge = field(seed, 5), warp = field(seed, 6)
     const geology = field(seed, 7), formation = field(seed, 8), thickness = field(seed, 9)
@@ -64,18 +65,25 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale) {
             soil: thickness(x / cfg.thicknessScale, z / cfg.thicknessScale) }
     }
     type Node = ReturnType<typeof sample>
-    // One horizontal footprint per worker. Adjacent tiles share global lattice coordinates.
+    // One horizontal footprint per cache. Adjacent tiles share global lattice coordinates.
     type Grid = { x: number; z: number; size: number; width: number; nodes: Node[]; columns: ReturnType<typeof column>[] }
-    let tile: Grid | undefined
-    function lattice(x: number, z: number, size: number) {
-        if (tile && tile.x === x && tile.z === z && tile.size === size) return tile
-        const width = Math.ceil(size / cfg.sampleStep) + 1
-        const nodes: Node[] = []
-        for (let i = 0; i < width; i++) for (let k = 0; k < width; k++) {
-            nodes.push(sample(x + i * cfg.sampleStep, z + k * cfg.sampleStep))
+    type Lattice = (x: number, z: number, size: number) => Grid
+    function createLattice(): Lattice {
+        let tile: Grid | undefined
+        return (x, z, size) => {
+            if (tile && tile.x === x && tile.z === z && tile.size === size) return tile
+            const width = Math.ceil(size / cfg.sampleStep) + 1
+            const nodes: Node[] = []
+            for (let i = 0; i < width; i++) for (let k = 0; k < width; k++) {
+                nodes.push(sample(x + i * cfg.sampleStep, z + k * cfg.sampleStep))
+            }
+            return tile = { x, z, size, width, nodes, columns: [] }
         }
-        return tile = { x, z, size, width, nodes, columns: [] }
     }
+    // Tree placement queries single columns; a separate footprint keeps those
+    // samples from evicting the chunk grid reused by fillTerrain across vertical chunks.
+    const terrainLattice = createLattice()
+    const treeLattice = createLattice()
 
     function column(grid: Grid, i: number, k: number) {
         const gx = i / cfg.sampleStep, gz = k / cfg.sampleStep
@@ -94,15 +102,20 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale) {
             contact: Math.round(cfg.boundaryVariation * interpolate(a.contact, b.contact, c.contact, d.contact)), lens: interpolate(a.lens, b.lens, c.lens, d.lens) }
     }
 
-    function columnAt(x: number, z: number) {
+    function columnAtWith(lattice: Lattice, x: number, z: number) {
         const x0 = Math.floor(x / cfg.sampleStep) * cfg.sampleStep
         const z0 = Math.floor(z / cfg.sampleStep) * cfg.sampleStep
         return column(lattice(x0, z0, cfg.sampleStep), x - x0, z - z0)
     }
+    const columnAt = (x: number, z: number) => columnAtWith(terrainLattice, x, z)
 
-    function fillChunk(x: number, y: number, z: number, size: number): ChunkFill {
+    const lumora = withLumoraTrees
+        ? createLumoraTrees(seed, (x, z) => columnAtWith(treeLattice, x, z), cfg.maxY)
+        : null
+
+    function fillTerrain(x: number, y: number, z: number, size: number): ChunkFill {
         if (y > cfg.maxY || y + size <= cfg.minY) return { fill: BLOCK.air, voxels: null }
-        const grid = lattice(x, z, size)
+        const grid = terrainLattice(x, z, size)
         if (grid.nodes.every(n => n.height < y) && y > cfg.coreTop + 1) return { fill: BLOCK.air, voxels: null }
         const top = y + size - 1
         if (y >= strata[0].bottom + cfg.boundaryVariation &&
@@ -146,9 +159,19 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale) {
         }
         return { fill: voxels ? -1 : first, voxels }
     }
+
+    function fillChunk(x: number, y: number, z: number, size: number): ChunkFill {
+        const terrain = fillTerrain(x, y, z, size)
+        if (!lumora) return terrain
+        const trees = lumora.treesInChunk(x, y, z, size)
+        if (!trees.length) return terrain
+        const voxels = terrain.voxels ?? new Uint16Array(size ** 3).fill(terrain.fill)
+        return lumora.stampChunk(voxels, x, y, z, size, trees) ? { fill: -1, voxels } : terrain
+    }
     return {
         heightAt: (x: number, z: number) => columnAt(x, z).height,
         surfaceAt: (x: number, z: number) => columnAt(x, z).biome.surface,
+        hasTreeAt: (x: number, z: number) => lumora?.hasTreeAt(x, z) ?? false,
         fillChunk,
     }
 }

@@ -11,6 +11,7 @@ export const BLOCK = {
     air: AIR, exostone: STONE, exosoil: DIRT, luminous_grass: GRASS, crimson_sand: SAND,
     voidstone: 5, regolith: 6, stratastone: 7, deepstone: 8, abyssal_slate: 9,
     corestone: 10, basalt: 11, pale_shale: 12,
+    lumora_wood: 13, lumora_leaves: 14,
 } as const
 
 const colours: Record<Exclude<keyof typeof BLOCK, 'air'>, number> = {
@@ -18,6 +19,7 @@ const colours: Record<Exclude<keyof typeof BLOCK, 'air'>, number> = {
     voidstone: 0x292630, crimson_sand: 0xb85b43, regolith: 0x817581,
     stratastone: 0x786d83, deepstone: 0x343342, abyssal_slate: 0x25232e,
     corestone: 0x111119, basalt: 0x40383a, pale_shale: 0x9a92a1,
+    lumora_wood: 0x4b3166, lumora_leaves: 0x9be86f,
 }
 
 export function registerBlocks(noa: Engine, version: GeneratorVersion): void {
