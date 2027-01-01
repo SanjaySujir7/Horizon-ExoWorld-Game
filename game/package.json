@@ -1,0 +1,20 @@
+{
+    "name": "voxel-game",
+    "version": "0.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "tsc --noEmit && vite build",
+        "preview": "vite preview"
+    },
+    "dependencies": {
+        "@babylonjs/core": "^9.40.0",
+        "noa-engine": "file:../noa",
+        "simplex-noise": "4.0.3"
+    },
+    "devDependencies": {
+        "typescript": "^7.1.2",
+        "vite": "^8.4.6"
+    }
+}

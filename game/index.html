@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Horizon:Exoworld</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/ui/menu.css" />
+</head>
+<body>
+    <main>
+        <div class="sky" aria-hidden="true">
+            <div class="black-hole"></div>
+            <div class="terrain"></div>
+        </div>
+        <section aria-labelledby="title">
+            <p class="label">Orbital survey &nbsp;/&nbsp; 001</p>
+            <h1 id="title">Horizon:<wbr>Exoworld</h1>
+            <p class="intro">An alien world of stone and dust, circling a supermassive black hole.</p>
+            <div id="library" hidden>
+                <label>Saved world <select id="saved-world"></select></label>
+            </div>
+            <button id="start" type="button">Start Game</button>
+            <div><button id="new-world" type="button" hidden>Create New World</button></div>
+            <div><button id="delete-world" type="button" hidden>Delete World</button></div>
+            <output id="menu-status" aria-live="polite"></output>
+        </section>
+    </main>
+    <dialog id="setup" aria-labelledby="setup-title">
+        <p class="label">Singleplayer &nbsp;/&nbsp; Survival</p>
+        <h2 id="setup-title">Create New World</h2>
+        <form id="world-form">
+            <label>World name
+                <input name="worldName" value="New Horizon" required maxlength="48" pattern=".*\S.*" autofocus />
+            </label>
+            <label>World seed
+                <input name="seed" type="number" min="-2147483648" max="2147483647" placeholder="Leave blank for a random seed" />
+            </label>
+            <label>Chunk size
+                <select name="chunkSize">
+                    <option value="16">16 × 16 × 16 blocks (default)</option>
+                    <option value="24">24 × 24 × 24 blocks</option>
+                    <option value="32">32 × 32 × 32 blocks</option>
+                </select>
+            </label>
+            <small>Your world and player position are saved in this browser.</small>
+            <button type="submit">Create World</button>
+            <button type="button" id="back">Back</button>
+            <output id="status" aria-live="polite"></output>
+        </form>
+    </dialog>
+    <div id="hud" hidden></div>
+    <div id="crosshair" hidden></div>
+    <progress id="dig-progress" aria-label="Digging block" hidden></progress>
+    <button type="button" id="pause-button" hidden>Pause</button>
+    <dialog id="pause-menu" aria-labelledby="pause-title">
+        <h2 id="pause-title">Game paused</h2>
+        <fieldset>
+            <legend>Display</legend>
+            <label>Render distance <select id="render-distance"></select></label>
+            <label>Show FPS <input type="checkbox" id="show-fps" checked /></label>
+            <label>Show position <input type="checkbox" id="show-position" checked /></label>
+        </fieldset>
+        <button id="resume" type="button" autofocus>Resume Game</button>
+        <button id="save-quit" type="button">Save and Quit</button>
+        <output id="pause-status" aria-live="polite"></output>
+    </dialog>
+    <script type="module" src="/src/ui/menu.ts"></script>
+</body>
+</html>
