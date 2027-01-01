@@ -1,7 +1,6 @@
 import type { Engine } from 'noa-engine'
 import type { GeneratorVersion } from './generatorVersion'
 import { MATERIAL_TEXTURES } from './blockTextures'
-import { createLuminousGrassMesh } from './objects/luminousGrass'
 
 export const AIR = 0
 export const STONE = 1
@@ -63,11 +62,11 @@ export function registerBlocks(noa: Engine, version: GeneratorVersion): void {
         for (const key of Object.keys(colours) as (keyof typeof colours)[]) {
             noa.registry.registerBlock(BLOCK[key], { material: faceMaterials[key] ?? key })
         }
-        // Decorative non-solid grass tuft placed exclusively in Luminous Valley.
+        // Keep ID 15 registered as non-solid air-like for compatibility with earlier saves;
+        // visible grass tufts are rendered near the player by luminousGrass.ts.
         noa.registry.registerBlock(BLOCK.luminous_tuft, {
             solid: false,
             opaque: false,
-            blockMesh: createLuminousGrassMesh(noa),
         })
         return
     }

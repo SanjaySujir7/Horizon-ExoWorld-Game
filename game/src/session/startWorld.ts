@@ -14,6 +14,7 @@ import { enableDigging } from '../player/digging'
 import { enableBlockOutline } from '../player/blockOutline'
 import { enableFootsteps } from '../audio/footsteps'
 import { recordDig } from '../world/dugBlocks'
+import { enableLuminousGrass } from '../world/objects/luminousGrass'
 
 // Noa's chunk pipeline defaults are conservative (5ms/tick, 3ms/render, 50
 // pending chunks). These raise the per-frame CPU budget so the world fills in
@@ -61,9 +62,11 @@ export function startWorld(key: string, world: WorldSave): void {
     registerBlocks(noa, generatorVersion)
     const edits = world.dugBlocks ??= {}
     const getChunkCount = startChunkStreaming(noa, seed, generatorVersion, edits)
+    const refreshGrass = generatorVersion !== 1 ? enableLuminousGrass(noa, seed) : () => {}
     const autosave = startAutosave(noa, key, world)
     enableDigging(noa, (x, y, z) => {
         autosave.markChunkDirty(recordDig(edits, chunkSize, x, y, z))
+        refreshGrass()
     })
     enableFootsteps(noa)
     enableBlockOutline(noa)

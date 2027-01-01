@@ -3,7 +3,7 @@ import { BLOCK } from './blocks'
 export const terrain = {
     minY: -64, maxY: 319, referenceY: 63,
     // Lattice spacing divides every supported chunk edge (16, 24, 32).
-    sampleStep: 8, biomeScale: 2160, legacyBiomeScale: 720, blendWidth: 0.13, biomeGain: 0.22, continentGain: 0.42,
+    sampleStep: 8, biomeScale: 4320, legacyBiomeScale: 720, blendWidth: 0.13, biomeGain: 0.22, continentGain: 0.42,
     continentScale: 850, continentAmplitude: 24, erosionScale: 180,
     warpScale: 340, warpAmplitude: 22,
     subsurfaceMin: 3, subsurfaceMax: 5, thicknessScale: 38,

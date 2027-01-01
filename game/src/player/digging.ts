@@ -13,5 +13,9 @@ export function enableDigging(noa: Engine, onDig: (x: number, y: number, z: numb
         noa.setBlock(AIR, x, y, z)
         playBlockBreak(block)
         onDig(x, y, z)
+        if (noa.getBlock(x, y + 1, z) === BLOCK.luminous_tuft) {
+            noa.setBlock(AIR, x, y + 1, z)
+            onDig(x, y + 1, z)
+        }
     })
 }
