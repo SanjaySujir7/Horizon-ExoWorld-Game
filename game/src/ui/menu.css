@@ -136,17 +136,6 @@ dialog::backdrop { background: #090813cc; }
     white-space: pre-line;
     pointer-events: none;
 }
-#dig-progress {
-    position: fixed;
-    z-index: 10;
-    top: calc(50% + 1rem);
-    left: 50%;
-    transform: translateX(-50%);
-    width: 4rem;
-    height: .4rem;
-    accent-color: var(--amber);
-    pointer-events: none;
-}
 #crosshair {
     position: fixed;
     z-index: 10;

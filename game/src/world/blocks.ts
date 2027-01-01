@@ -1,5 +1,6 @@
 import type { Engine } from 'noa-engine'
 import type { GeneratorVersion } from './generatorVersion'
+import { MATERIAL_TEXTURES } from './blockTextures'
 
 export const AIR = 0
 export const STONE = 1
@@ -22,12 +23,41 @@ const colours: Record<Exclude<keyof typeof BLOCK, 'air'>, number> = {
     lumora_wood: 0x4b3166, lumora_leaves: 0x9be86f,
 }
 
+// Extra face-only materials that are not standalone blocks. Their colours are
+// only used if a matching texture is ever removed.
+const faceColours: Record<string, number> = {
+    luminous_grass_side: colours.exosoil,
+    crimson_sand_side: colours.crimson_sand,
+    voidstone_side: colours.voidstone,
+    lumora_wood_top: colours.lumora_wood,
+}
+const materialColours: Record<string, number> = { ...colours, ...faceColours }
+const materialTextures: Record<string, string | undefined> = MATERIAL_TEXTURES
+
+// NOA face-material order: [top, bottom, sides]. Blocks not listed here use
+// the same material on every face.
+const faceMaterials: Partial<Record<keyof typeof colours, string[]>> = {
+    // Grass has a textured top and side; its bottom is exposed soil.
+    luminous_grass: ['luminous_grass', 'exosoil', 'luminous_grass_side'],
+    // Sand and voidstone have their own top and side art.
+    crimson_sand: ['crimson_sand', 'crimson_sand', 'crimson_sand_side'],
+    voidstone: ['voidstone', 'voidstone', 'voidstone_side'],
+    // Wood uses bark top/bottom and bark on the four sides.
+    lumora_wood: ['lumora_wood_top', 'lumora_wood_top', 'lumora_wood'],
+}
+
 export function registerBlocks(noa: Engine, version: GeneratorVersion): void {
     if (version !== 1) {
+        for (const [name, rgb] of Object.entries(materialColours)) {
+            const textureURL = materialTextures[name]
+            if (textureURL) {
+                noa.registry.registerMaterial(name, { textureURL })
+            } else {
+                noa.registry.registerMaterial(name, { color: [(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255] })
+            }
+        }
         for (const key of Object.keys(colours) as (keyof typeof colours)[]) {
-            const rgb = colours[key]
-            noa.registry.registerMaterial(key, { color: [(rgb >> 16) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255] })
-            noa.registry.registerBlock(BLOCK[key], { material: key })
+            noa.registry.registerBlock(BLOCK[key], { material: faceMaterials[key] ?? key })
         }
         return
     }

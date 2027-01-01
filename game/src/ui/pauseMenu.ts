@@ -2,8 +2,14 @@ import type { Engine } from 'noa-engine'
 import type { WorldSave } from '../saves/worldSave'
 import { chunkDistances, defaultRenderDistanceChunks, maxRenderDistanceChunks, MIN_RENDER_DISTANCE_CHUNKS } from '../world/streamSettings'
 import { setDistanceFog } from '../world/distanceFog'
+import { unlockAudio } from '../audio/context'
 
-export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: { checkpoint(): boolean; saveSettings(): boolean }): () => boolean {
+type Autosave = {
+    checkpoint(): Promise<boolean>
+    saveSettings(): Promise<boolean>
+}
+
+export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave): () => boolean {
     const menu = document.querySelector<HTMLDialogElement>('#pause-menu')!
     const button = document.querySelector<HTMLButtonElement>('#pause-button')!
     const fps = document.querySelector<HTMLInputElement>('#show-fps')!
@@ -28,7 +34,9 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: { checkp
         const { chunkAddDistance, chunkRemoveDistance } = chunkDistances(chunks, world.chunkSize)
         noa.world.setAddRemoveDistance(chunkAddDistance, chunkRemoveDistance)
         setDistanceFog(noa, chunks, world.chunkSize)
-        status.value = autosave.saveSettings() ? '' : 'Could not save render distance.'
+        void autosave.saveSettings().then(ok => {
+            status.value = ok ? '' : 'Could not save render distance.'
+        })
     })
 
     for (const input of [fps, position]) {
@@ -54,6 +62,7 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: { checkp
         if (document.pointerLockElement) noa.container.setPointerLock(false)
     }
     function resume(): void {
+        unlockAudio()
         menu.close()
         noa.setPaused(false)
         noa.container.element.focus()
@@ -77,9 +86,17 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: { checkp
             else pause()
         }
     })
-    document.querySelector('#save-quit')!.addEventListener('click', () => {
-        if (autosave.checkpoint()) location.reload()
-        else status.value = 'Could not save. You are still in the world; check browser storage.'
+    const saveQuit = document.querySelector<HTMLButtonElement>('#save-quit')!
+    saveQuit.addEventListener('click', () => {
+        saveQuit.disabled = true
+        void autosave.checkpoint().then(ok => {
+            if (ok) {
+                location.reload()
+                return
+            }
+            saveQuit.disabled = false
+            status.value = 'Could not save. You are still in the world; check browser storage.'
+        })
     })
     return () => position.checked
 }

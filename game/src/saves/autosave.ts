@@ -1,45 +1,82 @@
 import type { Engine } from 'noa-engine'
-import { saveWorld, type WorldSave } from './worldSave'
+import { onWorldDeleted, saveWorldState, type PlayerCheckpoint, type WorldSave } from './worldSave'
+
+const AUTOSAVE_INTERVAL_MS = 5000
+
+function samePlayer(a: PlayerCheckpoint | null, b: PlayerCheckpoint): boolean {
+    return !!a && a.heading === b.heading && a.pitch === b.pitch &&
+        a.position.every((coord, i) => coord === b.position[i])
+}
 
 export function startAutosave(noa: Engine, key: string, world: WorldSave) {
     let saveWarning = ''
-    let saved = false
     let deleted = false
-    window.addEventListener('storage', event => {
-        if (event.storageArea === localStorage && event.newValue === null && (event.key === key || event.key === null)) {
-            deleted = true
-            saveWarning = '\nThis save was deleted. Autosave is off.'
-        }
+    let metaVersion = 0
+    let savedMetaVersion = -1
+    let lastSavedPlayer: PlayerCheckpoint | null = null
+    const dirtyChunks = new Set<string>()
+    let chain: Promise<unknown> = Promise.resolve()
+
+    onWorldDeleted(otherKey => {
+        if (otherKey !== key) return
+        deleted = true
+        saveWarning = '\nThis save was deleted. Autosave is off.'
     })
-    function checkpoint(): boolean {
+
+    async function persist(): Promise<boolean> {
         if (deleted) return false
         const pos = noa.entities.getPositionData(noa.playerEntity)?.position
         if (!pos) return false
         const { heading, pitch } = noa.camera
-        const previous = world.player
-        if (saved && previous && previous.heading === heading && previous.pitch === pitch &&
-            previous.position.every((coord, i) => coord === pos[i])) return true
-        world.player = { position: [pos[0], pos[1], pos[2]], heading, pitch }
-        try {
-            saveWorld(key, world)
-            saved = true
-            saveWarning = ''
-        } catch {
-            saved = false
-            saveWarning = '\nAutosave unavailable: check browser storage.'
+        const player: PlayerCheckpoint = {
+            position: [pos[0], pos[1], pos[2]],
+            heading,
+            pitch,
         }
-        return saved
+        const playerChanged = !samePlayer(lastSavedPlayer, player)
+        if (!playerChanged && savedMetaVersion === metaVersion && dirtyChunks.size === 0) return true
+
+        // Snapshot the dirty set before awaiting so digs made during the write
+        // stay queued for the next checkpoint.
+        const chunks = [...dirtyChunks]
+        dirtyChunks.clear()
+        const version = metaVersion
+        world.player = player
+        try {
+            await saveWorldState(key, world, chunks)
+            lastSavedPlayer = player
+            savedMetaVersion = version
+            saveWarning = ''
+            return true
+        } catch {
+            for (const chunkKey of chunks) dirtyChunks.add(chunkKey)
+            saveWarning = '\nAutosave unavailable: check browser storage.'
+            return false
+        }
     }
-    checkpoint()
-    setInterval(checkpoint, 5000)
-    window.addEventListener('pagehide', checkpoint)
+
+    function checkpoint(): Promise<boolean> {
+        // Serialize writes so an older save can never land after a newer one.
+        const run = chain.then(persist)
+        chain = run.catch(() => false)
+        return run
+    }
+
+    void checkpoint()
+    setInterval(() => { void checkpoint() }, AUTOSAVE_INTERVAL_MS)
+    window.addEventListener('pagehide', () => { void checkpoint() })
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) checkpoint()
+        if (document.hidden) void checkpoint()
     })
 
-    function saveSettings(): boolean {
-        saved = false
+    function saveSettings(): Promise<boolean> {
+        metaVersion++
         return checkpoint()
     }
-    return { checkpoint, saveSettings, markDirty: () => { saved = false }, getWarning: () => saveWarning }
+    return {
+        checkpoint,
+        saveSettings,
+        markChunkDirty: (chunkKey: string) => { dirtyChunks.add(chunkKey) },
+        getWarning: () => saveWarning,
+    }
 }

@@ -14,12 +14,15 @@ export function isDugBlocks(value: unknown, size: number): value is DugBlocks {
     })
 }
 
-export function recordDig(edits: DugBlocks, size: number, x: number, y: number, z: number): void {
+/** Records a dug block and returns the chunk key it belongs to. */
+export function recordDig(edits: DugBlocks, size: number, x: number, y: number, z: number): string {
     const ox = Math.floor(x / size) * size
     const oy = Math.floor(y / size) * size
     const oz = Math.floor(z / size) * size
-    const offsets = edits[`${ox},${oy},${oz}`] ??= []
+    const chunkKey = `${ox},${oy},${oz}`
+    const offsets = edits[chunkKey] ??= []
     offsets.push(((x - ox) * size + y - oy) * size + z - oz)
+    return chunkKey
 }
 
 export function applyDigs(voxels: Uint16Array, offsets: number[]): void {
