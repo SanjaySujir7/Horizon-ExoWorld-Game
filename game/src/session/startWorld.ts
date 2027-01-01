@@ -9,6 +9,7 @@ import { showHud } from '../ui/hud'
 import { chunkDistances, defaultRenderDistanceChunks } from '../world/streamSettings'
 import { setDistanceFog } from '../world/distanceFog'
 import { startAlienSky } from '../world/objects/sky'
+import { enableDayNightCycle } from '../world/dayNight'
 import { CLASSIC_RENDER_OPTIONS, SKY_HORIZON_COLOR } from '../world/classicLook'
 import { enableDigging } from '../player/digging'
 import { enableBlockOutline } from '../player/blockOutline'
@@ -21,6 +22,7 @@ import { enableSquarePlayerShadow } from '../player/blockShadow'
 import { enablePlacing } from '../player/placing'
 import { enableAstronautCharacter } from '../player/astronaut'
 import { enableGameMode } from './gameMode'
+import { enableDevMenu } from '../ui/devMenu'
 
 // Noa's chunk pipeline defaults are conservative (5ms/tick, 3ms/render, 50
 // pending chunks). These raise the per-frame CPU budget so the world fills in
@@ -53,7 +55,8 @@ export function startWorld(key: string, world: WorldSave): void {
         debug: false,
     })
     setDistanceFog(noa, renderDistance, chunkSize)
-    startAlienSky(noa)
+    const sky = startAlienSky(noa)
+    const dayNight = enableDayNightCycle(noa, sky)
     const movement = noa.entities.getMovement(noa.playerEntity)
     movement.airJumps = 0
     movement.jumpTime = 0
@@ -128,5 +131,8 @@ export function startWorld(key: string, world: WorldSave): void {
     showHud(
         noa, world, getChunkCount, autosave.getWarning, showPosition,
         () => gameMode.isCreative() ? (gameMode.isFlying() ? 'Creative · Flying' : 'Creative') : 'Survival',
+        dayNight.getLabel,
     )
+    // Dev menu (removable: delete this line, the import above, and game/src/ui/devMenu.ts).
+    enableDevMenu({ dayNight, gameMode })
 }
