@@ -1,0 +1,17 @@
+{
+  "size": 16,
+  "outputDir": "../../public/textures/blocks/generated",
+  "previewPath": "preview/contact_sheet.png",
+  "materials": {
+    "exostone": { "seed": 1103 },
+    "exosoil": { "seed": 2207 },
+    "regolith": { "seed": 3313 },
+    "stratastone": { "seed": 4421 },
+    "deepstone": { "seed": 5531 },
+    "abyssal_slate": { "seed": 6637 },
+    "corestone": { "seed": 7741 },
+    "basalt": { "seed": 8849 },
+    "pale_shale": { "seed": 9901 },
+    "lumora_leaves": { "seed": 1337 }
+  }
+}

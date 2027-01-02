@@ -1,7 +1,7 @@
 import { Engine } from 'noa-engine'
 import { findSpawn } from './spawn'
 import { setupPauseMenu } from '../ui/pauseMenu'
-import { registerBlocks } from '../world/blocks'
+import { BLOCK, registerBlocks } from '../world/blocks'
 import { startChunkStreaming } from '../world/chunkStreaming'
 import { startAutosave } from '../saves/autosave'
 import type { WorldSave } from '../saves/worldSave'
@@ -14,14 +14,18 @@ import { CLASSIC_RENDER_OPTIONS, SKY_HORIZON_COLOR } from '../world/classicLook'
 import { enableDigging } from '../player/digging'
 import { enableBlockOutline } from '../player/blockOutline'
 import { enableFootsteps } from '../audio/footsteps'
+import { enableAmbientWind } from '../audio/wind'
 import { recordBlockEdit, recordDig } from '../world/dugBlocks'
 import { enableLuminousGrass } from '../world/objects/luminousGrass'
+import { enableAlienSpores } from '../world/objects/alienSpores'
+import { enableLumoraBarkGlow } from '../world/objects/lumoraGlow'
 import { createHotbar } from '../ui/hotbar'
 import { createDroppedItems } from '../player/droppedItems'
 import { enableSquarePlayerShadow } from '../player/blockShadow'
 import { enablePlacing } from '../player/placing'
 import { enableAstronautCharacter } from '../player/astronaut'
 import { enableGameMode } from './gameMode'
+import { createFpsLimit } from './fpsLimit'
 import { enableDevMenu } from '../ui/devMenu'
 
 // Keep combined tick + render chunk budgets inside a 16.67ms 60 FPS frame
@@ -110,7 +114,11 @@ export function startWorld(key: string, world: WorldSave): void {
     registerBlocks(noa, generatorVersion)
     const edits = world.blockEdits ??= {}
     const getChunkCount = startChunkStreaming(noa, seed, generatorVersion, edits)
-    const refreshGrass = generatorVersion !== 1 ? enableLuminousGrass(noa, seed) : () => {}
+    const refreshGrass = generatorVersion !== 1 ? enableLuminousGrass(noa, seed, dayNight.getTime) : () => {}
+    if (generatorVersion !== 1) {
+        enableAlienSpores(noa, dayNight.getTime)
+        enableLumoraBarkGlow(noa, dayNight.getTime)
+    }
     let markMetaDirty = () => {}
     const hotbar = createHotbar({
         slots: world.inventory,
@@ -125,7 +133,9 @@ export function startWorld(key: string, world: WorldSave): void {
     markMetaDirty = autosave.markMetaDirty
     enableDigging(noa, (x, y, z, blockID) => {
         autosave.markChunkDirty(recordDig(edits, chunkSize, x, y, z))
-        drops.spawn(x, y, z, blockID)
+        // Like Minecraft, breaking grass drops plain soil (exosoil).
+        const dropID = blockID === BLOCK.luminous_grass ? BLOCK.exosoil : blockID
+        drops.spawn(x, y, z, dropID)
         refreshGrass(x, z)
     }, gameMode.isCreative)
     enablePlacing(noa, hotbar, (x, y, z, blockID) => {
@@ -133,15 +143,17 @@ export function startWorld(key: string, world: WorldSave): void {
         refreshGrass(x, z)
     }, gameMode.isCreative)
     enableFootsteps(noa)
+    enableAmbientWind(noa)
     enableBlockOutline(noa)
     enableSquarePlayerShadow(noa)
     enableAstronautCharacter(noa)
-    const showPosition = setupPauseMenu(noa, world, autosave)
+    const fpsLimit = createFpsLimit(noa)
+    const showPosition = setupPauseMenu(noa, world, autosave, fpsLimit)
     showHud(
         noa, world, getChunkCount, autosave.getWarning, showPosition,
         () => gameMode.isCreative() ? (gameMode.isFlying() ? 'Creative · Flying' : 'Creative') : 'Survival',
         dayNight.getLabel,
     )
     // Dev menu (removable: delete this line, the import above, and game/src/ui/devMenu.ts).
-    enableDevMenu({ noa, dayNight, gameMode })
+    enableDevMenu({ noa, dayNight, gameMode, fpsLimit })
 }

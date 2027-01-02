@@ -181,7 +181,11 @@ function writeMatrix(out: Float32Array, index: number, localPos: number[], scale
  * mushrooms strictly on top of loaded `luminous_grass` blocks near the player
  * using per-chunk caching and in-place ThinInstance buffer updates (3 draw calls total).
  */
-export function enableLuminousGrass(noa: Engine, seed: number): (wx?: number, wz?: number) => void {
+export function enableLuminousGrass(
+    noa: Engine,
+    seed: number,
+    getTimeOfDay?: () => number,
+): (wx?: number, wz?: number) => void {
     const scene = noa.rendering.getScene()
     const COL_SIZE = 16
 
@@ -319,14 +323,32 @@ export function enableLuminousGrass(noa: Engine, seed: number): (wx?: number, wz
         dirty = false
     }
 
+    const mushroomMat = mushroomMesh.material as { emissiveColor: { set(r: number, g: number, b: number): void } } | null
+    let glowTime = 0
+
     const events = noa as unknown as {
         on(event: 'beforeRender', listener: (dt: number) => void): void
     }
-    events.on('beforeRender', () => {
+    events.on('beforeRender', (dtMs: number) => {
         // Keep base meshes at local (0,0,0) so thin-instance localPos matches world.
         shortMesh.position.set(0, 0, 0)
         tallMesh.position.set(0, 0, 0)
         mushroomMesh.position.set(0, 0, 0)
+
+        // Bioluminescent mushroom glow ramps up smoothly as night falls (0.50 -> 0.75 -> 1.00).
+        if (mushroomMat) {
+            glowTime += Math.min(dtMs, 100) / 1000
+            const t = getTimeOfDay ? getTimeOfDay() : 0.25
+            // Distance from midday (0.25): 0 = noon, 0.5 = midnight.
+            const distFromNoon = Math.abs((((t - 0.25) % 1) + 1.5) % 1 - 0.5)
+            const rawNight = Math.max(0, Math.min(1, (distFromNoon - 0.22) / 0.16))
+            const nightGlow = rawNight * rawNight * (3 - 2 * rawNight)
+            const pulse = 1 + 0.08 * Math.sin(glowTime * 2.1) * nightGlow
+            const r = (0.06 + 0.20 * nightGlow) * pulse
+            const g = (0.20 + 0.76 * nightGlow) * pulse
+            const b = (0.19 + 0.72 * nightGlow) * pulse
+            mushroomMat.emissiveColor.set(r, g, b)
+        }
         const pos = noa.entities.getPosition(noa.playerEntity)
         if (!pos) return
         const ox = noa.worldOriginOffset[0]

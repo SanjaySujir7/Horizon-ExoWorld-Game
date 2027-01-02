@@ -1,5 +1,6 @@
 import type { DirectionalLight } from '@babylonjs/core/Lights/directionalLight'
 import type { Engine } from 'noa-engine'
+import { BLOCK } from './blocks'
 import {
     CLASSIC_RENDER_OPTIONS,
     SKY_HORIZON_COLOR,
@@ -142,6 +143,47 @@ export function enableDayNightCycle(
     let paused = false
     let speed = 1
 
+    // Subtle biome atmosphere tint blended smoothly on top of the day/night palette.
+    const biomeTint: RGB = [0, 0, 0]
+    const targetTint: RGB = [0, 0, 0]
+    let tintCheckMs = 0
+
+    const updateBiomeTint = (dtMs: number) => {
+        tintCheckMs += dtMs
+        if (tintCheckMs >= 450) {
+            tintCheckMs = 0
+            const pos = noa.entities.getPosition(noa.playerEntity)
+            if (pos) {
+                const px = Math.floor(pos[0])
+                const py = Math.floor(pos[1])
+                const pz = Math.floor(pos[2])
+                let valley = 0, crimson = 0, voidH = 0
+                for (let dx = -12; dx <= 12; dx += 12) {
+                    for (let dz = -12; dz <= 12; dz += 12) {
+                        for (let wy = py + 2; wy >= py - 6; wy--) {
+                            const b = noa.getBlock(px + dx, wy, pz + dz)
+                            if (b === BLOCK.luminous_grass) { valley++; break }
+                            if (b === BLOCK.crimson_sand) { crimson++; break }
+                            if (b === BLOCK.voidstone) { voidH++; break }
+                            if (b !== BLOCK.air) break
+                        }
+                    }
+                }
+                const total = valley + crimson + voidH
+                if (total > 0) {
+                    // Subtle cool teal-purple (Valley), warm rust (Crimson), deep indigo (Void).
+                    targetTint[0] = (valley * -0.04 + crimson * 0.11 + voidH * -0.04) / total
+                    targetTint[1] = (valley * 0.04 + crimson * -0.03 + voidH * -0.05) / total
+                    targetTint[2] = (valley * 0.04 + crimson * -0.07 + voidH * 0.06) / total
+                }
+            }
+        }
+        const blend = Math.min(1, (dtMs / 1000) * 1.2)
+        biomeTint[0] += (targetTint[0] - biomeTint[0]) * blend
+        biomeTint[1] += (targetTint[1] - biomeTint[1]) * blend
+        biomeTint[2] += (targetTint[2] - biomeTint[2]) * blend
+    }
+
     const apply = () => {
         const count = KEYFRAMES.length
         let prevIdx = count - 1
@@ -168,6 +210,14 @@ export function enableDayNightCycle(
 
         const dayFactor = lerp(a.dayFactor, b.dayFactor, t)
         const duskFactor = lerp(a.duskFactor, b.duskFactor, t)
+        const tintWeight = 0.45 + 0.55 * dayFactor
+
+        horizon[0] = Math.max(0, Math.min(1, horizon[0] + biomeTint[0] * tintWeight))
+        horizon[1] = Math.max(0, Math.min(1, horizon[1] + biomeTint[1] * tintWeight))
+        horizon[2] = Math.max(0, Math.min(1, horizon[2] + biomeTint[2] * tintWeight))
+        mid[0] = Math.max(0, Math.min(1, mid[0] + biomeTint[0] * tintWeight * 0.55))
+        mid[1] = Math.max(0, Math.min(1, mid[1] + biomeTint[1] * tintWeight * 0.55))
+        mid[2] = Math.max(0, Math.min(1, mid[2] + biomeTint[2] * tintWeight * 0.55))
 
         sky.setCycleState(horizon, mid, top, cloudLight, cloudShadow, dayFactor, duskFactor, timeOfDay)
         scene.clearColor.set(horizon[0], horizon[1], horizon[2], 1)
@@ -208,11 +258,13 @@ export function enableDayNightCycle(
         on(event: 'tick', listener: (dt: number) => void): void
     }
     events.on('tick', (dtMs: number) => {
-        if (paused) return
-        timeOfDay += ((dtMs / 1000) * speed) / DAY_DURATION_SECONDS
-        if (timeOfDay >= 1) {
-            day += Math.floor(timeOfDay)
-            timeOfDay -= Math.floor(timeOfDay)
+        updateBiomeTint(dtMs)
+        if (!paused) {
+            timeOfDay += ((dtMs / 1000) * speed) / DAY_DURATION_SECONDS
+            if (timeOfDay >= 1) {
+                day += Math.floor(timeOfDay)
+                timeOfDay -= Math.floor(timeOfDay)
+            }
         }
         apply()
     })

@@ -1,0 +1,4 @@
+Pillow>=10.0.0
+# Optional: used only if you want to extend noise.py with vectorized arrays.
+# At 16x16 resolution, pure Python runs in milliseconds without numpy.
+numpy>=1.26.0

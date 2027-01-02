@@ -27,9 +27,9 @@ const CLOUD_SHADOW_COLOR = new Color3(0.36, 0.24, 0.46)
 // sky path without passing directly through zenith so celestial bodies never invert).
 const SKY_ORBIT_TILT_X = -0.58
 const SKY_ORBIT_TILT_Y = 0.81
-// Ringed planet leads the black hole by ~65° along the arc (not dead opposite),
-// so when the black hole rises in the morning the planet sits high in the sky.
-const PLANET_PHASE_OFFSET = 0.18
+// Ringed planet leads the black hole by ~115° along the arc so both bodies
+// sit widely separated across the sky (not cramped together or dead opposite).
+const PLANET_PHASE_OFFSET = 0.32
 
 const vertexSource = `
 precision highp float;
@@ -254,20 +254,24 @@ void main() {
     float holeFacing = dot(dir, blackHoleDirection);
     if (holeFacing > 0.25) {
         vec2 p = vec2(dot(dir, blackHoleRight), dot(dir, blackHoleUp)) / holeFacing / blackHoleHalfSize;
-        // Outer orange atmospheric bloom sits outside the texture patch box so it
-        // fades smoothly to zero with no rectangular clipping edge.
-        float glow = exp(-dot(p * vec2(0.88, 1.25), p * vec2(0.88, 1.25)) * 2.4) * 0.28 * horizonExtinction;
-        sky = screenBlend(sky, vec3(1.0, 0.52, 0.18) * glow);
+        // Soft wide orange atmospheric scatter sitting behind miles of haze.
+        float glow = exp(-dot(p * vec2(0.84, 1.18), p * vec2(0.84, 1.18)) * 1.8) * 0.32 * horizonExtinction;
+        sky = screenBlend(sky, vec3(1.0, 0.56, 0.24) * glow);
 
         vec2 aspect = vec2(1.0, 0.75);
         if (abs(p.x) < 1.0 && abs(p.y) < aspect.y) {
             vec2 uv = vec2(p.x * 0.5 + 0.5, (p.y / aspect.y) * 0.5 + 0.5);
             vec4 bh = texture2D(blackHoleTexture, uv);
-            // Event horizon shadow lifted gently by purple-orange atmospheric haze.
-            vec3 coreColor = mix(vec3(0.015, 0.012, 0.025), atmoSky, 0.14);
-            sky = mix(sky, coreColor, bh.a * horizonExtinction * 0.96);
-            // Screen-blend the glowing relativistic plasma into the sky.
-            sky = screenBlend(sky, bh.rgb * horizonExtinction * 1.12);
+            // Smooth edge feather + aerial perspective haze so the black hole
+            // reads as a vast distant object behind the planet's atmosphere.
+            float edgeFeather = smoothstep(1.0, 0.72, max(abs(p.x), abs(p.y / aspect.y)));
+            float atmoHaze = mix(0.28, 0.56, dayFactor) + (1.0 - horizonExtinction) * 0.25;
+            float holeMask = bh.a * horizonExtinction * edgeFeather * mix(0.84, 0.62, dayFactor);
+            vec3 coreColor = mix(vec3(0.02, 0.015, 0.032), atmoSky, clamp(atmoHaze, 0.0, 0.78));
+            sky = mix(sky, coreColor, holeMask);
+            // Brighter glowing relativistic plasma while keeping the distant haze tint.
+            vec3 plasma = mix(bh.rgb, atmoSky * 0.65 + bh.rgb * 0.65, clamp(atmoHaze * 0.38, 0.0, 0.36));
+            sky = screenBlend(sky, plasma * horizonExtinction * edgeFeather * 1.65);
         }
     }
 

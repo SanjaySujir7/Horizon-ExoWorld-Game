@@ -33,17 +33,72 @@ function smooth(edge: number, value: number): number {
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 
+// Rare, deterministic asteroid impact craters scattered across the planet.
+const CRATER_CELL = 480
+const CRATER_CHANCE = 0.22
+const CRATER_MIN_R = 14
+const CRATER_MAX_R = 36
+const CRATER_RIM_MULT = 1.38
+
+function craterHash(seed: number, cx: number, cz: number, salt: number): number {
+    let h = Math.imul(cx, 374761393) + Math.imul(cz, 668265263) + Math.imul(seed ^ salt, 1442695041)
+    h = Math.imul(h ^ (h >>> 13), 1274126177)
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
 export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, withLumoraTrees = false) {
     const continent = field(seed, 1), erosion = field(seed, 2), detail = field(seed, 3)
     const region = field(seed, 4), ridge = field(seed, 5), warp = field(seed, 6)
     const geology = field(seed, 7), formation = field(seed, 8), thickness = field(seed, 9)
 
+    function craterAt(x: number, z: number): { delta: number; scorch: number } {
+        const cx = Math.floor(x / CRATER_CELL)
+        const cz = Math.floor(z / CRATER_CELL)
+        let delta = 0
+        let scorch = 0
+        // Check only the current cell and immediate neighbors that can reach across edges.
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dz = -1; dz <= 1; dz++) {
+                const ncx = cx + dx
+                const ncz = cz + dz
+                if (craterHash(seed, ncx, ncz, 0x51c7) >= CRATER_CHANCE) continue
+                const r = CRATER_MIN_R + craterHash(seed, ncx, ncz, 0x2f83) * (CRATER_MAX_R - CRATER_MIN_R)
+                const pad = r * CRATER_RIM_MULT + 6
+                const span = Math.max(1, CRATER_CELL - pad * 2)
+                const ox = ncx * CRATER_CELL + pad + craterHash(seed, ncx, ncz, 0x71a9) * span
+                const oz = ncz * CRATER_CELL + pad + craterHash(seed, ncx, ncz, 0x9b31) * span
+                const dist = Math.hypot(x - ox, z - oz)
+                const rimOuter = r * CRATER_RIM_MULT
+                if (dist > rimOuter) continue
+
+                const depth = r * 0.34
+                // Slight organic irregularity so rims aren't perfect circles.
+                const t = dist / r
+                if (t < 1) {
+                    const bowl = 1 - t * t
+                    delta -= depth * bowl
+                    scorch = Math.max(scorch, 1 - t)
+                } else {
+                    const rt = (t - 1) / (CRATER_RIM_MULT - 1)
+                    const rim = (1 - rt) * (1 - rt)
+                    delta += depth * 0.26 * rim
+                    scorch = Math.max(scorch, rim * 0.35)
+                }
+            }
+        }
+        return { delta, scorch }
+    }
+
     function sample(x: number, z: number) {
         const wx = x + cfg.warpAmplitude * warp(x / cfg.warpScale, z / cfg.warpScale)
         const wz = z + cfg.warpAmplitude * warp(x / cfg.warpScale + 17, z / cfg.warpScale)
-        const zone = fbm(region, wx, wz, biomeScale, cfg.biomeGain)
+        // Secondary low-frequency warp on the biome zone creates organic, irregular
+        // biome lengths so every valley, mesa, and highland stretches unpredictably.
+        const zoneWarpX = wx + 520 * warp(x / 1800 + 31, z / 1800 - 19)
+        const zoneWarpZ = wz + 520 * warp(x / 1800 - 23, z / 1800 + 41)
+        const zone = fbm(region, zoneWarpX, zoneWarpZ, biomeScale, cfg.biomeGain)
         const base = cfg.referenceY + cfg.continentAmplitude * fbm(continent, wx, wz, cfg.continentScale, cfg.continentGain)
-        const relief = 0.75 + 0.25 * erosion(wx / cfg.erosionScale, wz / cfg.erosionScale)
+        const relief = 0.72 + 0.38 * erosion(wx / cfg.erosionScale, wz / cfg.erosionScale)
         let elevation = 0
         let remainingWeight = 1
         for (let i = 0; i < biomes.length; i++) {
@@ -54,14 +109,24 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
             if (weight <= 0) continue
             let shape = fbm(detail, wx, wz, biome.wavelength, biome.roughness)
             if (biome.shape === 'ridged') {
+                // Void Highlands: sharp jagged crystalline spires and dramatic crests.
                 const crest = 1 - Math.abs(ridge(wx / biome.wavelength, wz / biome.wavelength))
-                shape = crest * crest + shape * biome.roughness
+                const spire = Math.pow(crest, 2.4)
+                shape = spire * 0.92 + shape * biome.roughness * 0.75
             } else if (biome.shape === 'plateau') {
-                shape = Math.min(0.45, shape * 1.6)
+                // Crimson Wastes: flat-topped canyon mesas with stepped terraced edges.
+                const raw = Math.max(-0.8, Math.min(0.8, shape * 1.45))
+                const terraces = Math.round(raw * 3.0) / 3.0
+                shape = mix(raw, terraces, 0.58)
+            } else {
+                // Luminous Valley: gentle flowing meadows with soft amphitheater basins.
+                shape = shape * 0.85 + 0.15 * Math.sin(shape * Math.PI)
             }
             elevation += weight * (biome.elevation + biome.amplitude * relief * shape)
         }
-        return { height: base + elevation, zone, contact: geology(x / cfg.geologyScale, z / cfg.geologyScale),
+        const crater = craterAt(x, z)
+        return { height: base + elevation + crater.delta, crater: crater.scorch, zone,
+            contact: geology(x / cfg.geologyScale, z / cfg.geologyScale),
             lens: formation(x / cfg.formationScale, z / cfg.formationScale),
             soil: thickness(x / cfg.thicknessScale, z / cfg.thicknessScale) }
     }
@@ -98,8 +163,9 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
         const zone = interpolate(a.zone, b.zone, c.zone, d.zone)
         let biome: typeof biomes[number] = biomes[0]
         for (let band = 1; band < biomes.length && zone >= biomes[band].from; band++) biome = biomes[band]
+        const crater = interpolate(a.crater, b.crater, c.crater, d.crater)
         return { height: Math.max(cfg.coreTop + 1, Math.min(cfg.maxY, Math.floor(interpolate(a.height, b.height, c.height, d.height)))),
-            biome, soil: Math.round(mix(cfg.subsurfaceMin, cfg.subsurfaceMax, (1 + interpolate(a.soil, b.soil, c.soil, d.soil)) / 2)),
+            biome, crater, soil: Math.round(mix(cfg.subsurfaceMin, cfg.subsurfaceMax, (1 + interpolate(a.soil, b.soil, c.soil, d.soil)) / 2)),
             contact: Math.round(cfg.boundaryVariation * interpolate(a.contact, b.contact, c.contact, d.contact)), lens: interpolate(a.lens, b.lens, c.lens, d.lens) }
     }
 
@@ -145,8 +211,14 @@ export function createAlienTerrain(seed: number, biomeScale = cfg.biomeScale, wi
                 cursor = end - 1
             }
             downTo(col.height + 1, BLOCK.air)
-            downTo(col.height, col.biome.surface)
-            downTo(Math.max(cfg.coreTop + 1, col.height - col.soil), col.biome.subsurface)
+            const surfaceBlock = col.crater > 0.42
+                ? BLOCK.basalt
+                : col.crater > 0.24
+                    ? BLOCK.regolith
+                    : col.biome.surface
+            downTo(col.height, surfaceBlock)
+            const subBlock = col.crater > 0.42 ? BLOCK.exostone : col.biome.subsurface
+            downTo(Math.max(cfg.coreTop + 1, col.height - col.soil), subBlock)
             for (const layer of strata) {
                 if (cursor < y || cursor <= cfg.coreTop) break
                 const bottom = Math.max(cfg.coreTop + 1, layer.bottom + col.contact)

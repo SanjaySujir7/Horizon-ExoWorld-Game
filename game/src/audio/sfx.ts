@@ -40,27 +40,42 @@ function samplesFor(ctx: BaseAudioContext, surface: Surface): SurfaceSamples {
     return samples
 }
 
-function playVariant(bus: AudioBus, variants: readonly AudioBuffer[], pitchSpread: number): void {
+let lastStepVariant = -1
+
+function playVariant(
+    bus: AudioBus,
+    variants: readonly AudioBuffer[],
+    pitchSpread: number,
+    volume: number,
+    avoidRepeat: boolean,
+    pitchBias = 0,
+): void {
     const { ctx, out } = bus
+    let idx = Math.floor(Math.random() * variants.length)
+    if (avoidRepeat && variants.length > 1 && idx === lastStepVariant) {
+        idx = (idx + 1 + Math.floor(Math.random() * (variants.length - 1))) % variants.length
+    }
+    if (avoidRepeat) lastStepVariant = idx
     const source = ctx.createBufferSource()
-    source.buffer = variants[Math.floor(Math.random() * variants.length)]
-    source.playbackRate.value = 1 + (Math.random() * 2 - 1) * pitchSpread
+    source.buffer = variants[idx]
+    source.playbackRate.value = 1 + pitchBias + (Math.random() * 2 - 1) * pitchSpread
     const gain = ctx.createGain()
-    gain.gain.value = 0.94 + Math.random() * 0.06
+    gain.gain.value = volume * (0.90 + Math.random() * 0.16)
     source.connect(gain).connect(out)
     source.start()
 }
 
-export function playFootstep(block: number): void {
+export function playFootstep(block: number, intensity = 0.62, leftFoot = true): void {
     if (block === BLOCK.air) return
     const bus = getAudioBus()
     if (!bus) return
-    playVariant(bus, samplesFor(bus.ctx, surfaceOf(block)).steps, 0.07)
+    const footBias = leftFoot ? -0.03 : 0.03
+    playVariant(bus, samplesFor(bus.ctx, surfaceOf(block)).steps, 0.085, intensity, true, footBias)
 }
 
 export function playBlockBreak(block: number): void {
     if (block === BLOCK.air) return
     const bus = getAudioBus()
     if (!bus) return
-    playVariant(bus, samplesFor(bus.ctx, surfaceOf(block)).breaks, 0.035)
+    playVariant(bus, samplesFor(bus.ctx, surfaceOf(block)).breaks, 0.035, 0.96, false)
 }

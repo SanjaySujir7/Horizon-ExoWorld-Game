@@ -3,13 +3,19 @@ import type { WorldSave } from '../saves/worldSave'
 import { chunkDistances, defaultRenderDistanceChunks, maxRenderDistanceChunks, MIN_RENDER_DISTANCE_CHUNKS } from '../world/streamSettings'
 import { setDistanceFog } from '../world/distanceFog'
 import { unlockAudio } from '../audio/context'
+import type { FpsLimitController } from '../session/fpsLimit'
 
 type Autosave = {
     checkpoint(): Promise<boolean>
     saveSettings(): Promise<boolean>
 }
 
-export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave): () => boolean {
+export function setupPauseMenu(
+    noa: Engine,
+    world: WorldSave,
+    autosave: Autosave,
+    fpsLimit?: FpsLimitController,
+): () => boolean {
     const menu = document.querySelector<HTMLDialogElement>('#pause-menu')!
     const button = document.querySelector<HTMLButtonElement>('#pause-button')!
     const fps = document.querySelector<HTMLInputElement>('#show-fps')!
@@ -38,6 +44,17 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave
             status.value = ok ? '' : 'Could not save render distance.'
         })
     })
+
+    const fpsSelect = document.querySelector<HTMLSelectElement>('#fps-limit')
+    if (fpsSelect && fpsLimit) {
+        fpsSelect.value = String(fpsLimit.getLimit())
+        fpsSelect.addEventListener('change', () => {
+            fpsLimit.setLimit(Number(fpsSelect.value))
+        })
+        fpsLimit.onChange((limit) => {
+            fpsSelect.value = String(limit)
+        })
+    }
 
     for (const input of [fps, position]) {
         const key = `horizon-exoworld:display:${input.id}`

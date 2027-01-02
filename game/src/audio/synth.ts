@@ -52,14 +52,14 @@ export interface SurfaceSamples {
 const RECIPES: Record<Surface, { step: SoundRecipe; break: SoundRecipe }> = {
     grass: {
         step: {
-            duration: 0.2, peak: 0.62,
+            duration: 0.15, peak: 0.46,
             noise: [
-                { gain: 2.4, length: 0.16, attack: 0.004, decay: 0.035, filter: 'lowpass', freq: 250, q: 0.8 },
-                { gain: 1.0, length: 0.18, attack: 0.014, decay: 0.055, filter: 'bandpass', freq: 1350, q: 0.6 },
-                { gain: 0.35, length: 0.12, attack: 0.012, decay: 0.04, filter: 'highpass', freq: 2500, q: 0.6 },
+                { gain: 1.3, length: 0.11, attack: 0.005, decay: 0.026, filter: 'lowpass', freq: 240, q: 0.7 },
+                { gain: 1.1, length: 0.13, attack: 0.010, decay: 0.038, filter: 'bandpass', freq: 1450, q: 0.65 },
+                { gain: 0.42, length: 0.10, attack: 0.009, decay: 0.030, filter: 'highpass', freq: 2800, q: 0.6 },
             ],
-            tones: [{ gain: 0.55, length: 0.11, attack: 0.004, decay: 0.028, from: 95, to: 58 }],
-            grains: [{ count: 5, window: 0.09, length: [0.008, 0.02], gain: 0.35, freq: [1500, 3200], q: 1.2 }],
+            tones: [{ gain: 0.24, length: 0.08, attack: 0.004, decay: 0.020, from: 92, to: 56 }],
+            grains: [{ count: 6, window: 0.07, length: [0.006, 0.015], gain: 0.34, freq: [1600, 3400], q: 1.1 }],
         },
         break: {
             duration: 0.44, peak: 0.92,

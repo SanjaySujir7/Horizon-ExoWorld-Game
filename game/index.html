@@ -65,6 +65,14 @@
                 <output id="render-distance-value" for="render-distance"></output>
                 <input type="range" id="render-distance" step="1" />
             </label>
+            <label for="fps-limit">FPS limit
+                <select id="fps-limit">
+                    <option value="0">Max (Display Hz)</option>
+                    <option value="30">30 FPS</option>
+                    <option value="60">60 FPS</option>
+                    <option value="120">120 FPS</option>
+                </select>
+            </label>
             <label>Show FPS <input type="checkbox" id="show-fps" checked /></label>
             <label>Show position <input type="checkbox" id="show-position" checked /></label>
         </fieldset>

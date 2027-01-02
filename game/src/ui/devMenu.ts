@@ -1,4 +1,5 @@
 import type { Engine } from 'noa-engine'
+import type { FpsLimitController } from '../session/fpsLimit'
 import type { GameModeController } from '../session/gameMode'
 import type { DayNightControls } from '../world/dayNight'
 
@@ -6,6 +7,7 @@ export interface DevMenuDeps {
     noa: Engine
     dayNight: DayNightControls
     gameMode: GameModeController
+    fpsLimit: FpsLimitController
 }
 
 const STYLE_ID = 'dev-menu-style'
@@ -106,7 +108,7 @@ function injectStyles(): void {
  * Self-contained, removable developer overlay toggled with backquote (`) or F8.
  * To remove completely: delete this file and its single call in startWorld.ts.
  */
-export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => void {
+export function enableDevMenu({ noa, dayNight, gameMode, fpsLimit }: DevMenuDeps): () => void {
     injectStyles()
 
     const panel = document.createElement('div')
@@ -216,10 +218,6 @@ export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => v
     const fpsReadout = document.createElement('span')
     const fpsSec = addSection('FPS', fpsReadout)
 
-    const shell = (noa.container as unknown as {
-        _shell?: { maxRenderRate?: number }
-    })._shell
-    let fpsLimit = 0 // 0 = unlimited (native micro-game-shell maxRenderRate)
     let sampleStart = performance.now()
     let sampleFrames = 0
     let measuredFps = 0
@@ -248,8 +246,7 @@ export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => v
         btn.className = 'dev-btn'
         btn.textContent = limit === 0 ? 'Max' : String(limit)
         btn.addEventListener('click', () => {
-            fpsLimit = limit
-            if (shell) shell.maxRenderRate = limit
+            fpsLimit.setLimit(limit)
             sampleStart = performance.now()
             sampleFrames = 0
             sync()
@@ -258,6 +255,9 @@ export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => v
         fpsRow.append(btn)
     }
     fpsSec.append(fpsRow)
+    const unsubscribeFps = fpsLimit.onChange(() => {
+        if (open) sync()
+    })
 
     const hudFpsRow = document.createElement('div')
     hudFpsRow.className = 'dev-row'
@@ -296,8 +296,9 @@ export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => v
         fpsReadout.textContent = measuredFps > 0
             ? `${measuredFps} FPS · ${measuredFrameMs.toFixed(1)} ms`
             : '—'
+        const currentLimit = fpsLimit.getLimit()
         for (const [limit, btn] of fpsButtons) {
-            btn.classList.toggle('active', fpsLimit === limit)
+            btn.classList.toggle('active', currentLimit === limit)
         }
         const counter = document.getElementById('noa_fps')
         const hudVisible = counter ? !counter.hidden : false
@@ -333,7 +334,7 @@ export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => v
     }, 150)
 
     return () => {
-        if (shell) shell.maxRenderRate = 0
+        unsubscribeFps()
         window.removeEventListener('keydown', onKeyDown)
         window.clearInterval(timer)
         panel.remove()
