@@ -25,7 +25,6 @@ type DroppedItem = {
     vz: number
     age: number
     phase: number
-    restY: number
     grounded: boolean
 }
 
@@ -40,7 +39,7 @@ type DropGroup = {
  * Pooled per-block-type thin-instance renderer for dropped spinning block cubes.
  * Each block type gets one reusable textured mesh (1 draw call per type on the ground).
  */
-export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => void) {
+export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => boolean) {
     const scene = noa.rendering.getScene()
     const groups = new Map<number, DropGroup>()
     const local = [0, 0, 0]
@@ -74,10 +73,15 @@ export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => 
         mesh.isVisible = false
         noa.rendering.addMeshToScene(mesh, false)
 
+        const matrices = new Float32Array(MAX_DROPS_PER_TYPE * 16)
+        // Initialize dynamic GPU buffer once; update in place via thinInstanceBufferUpdated.
+        mesh.thinInstanceSetBuffer('matrix', matrices, 16, false)
+        mesh.thinInstanceCount = 0
+
         const group: DropGroup = {
             blockID,
             mesh,
-            matrices: new Float32Array(MAX_DROPS_PER_TYPE * 16),
+            matrices,
             items: [],
         }
         groups.set(blockID, group)
@@ -100,7 +104,6 @@ export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => 
             vz: Math.sin(angle) * speed,
             age: 0,
             phase: Math.random() * Math.PI * 2,
-            restY: by + 0.28,
             grounded: false,
         })
     }
@@ -136,8 +139,8 @@ export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => 
                     const dz = pz - item.z
                     const dist = Math.hypot(dx, dy, dz)
                     if (dist < COLLECT_RADIUS) {
-                        onCollect(blockID)
-                        continue
+                        // Keep item on the ground if inventory is full.
+                        if (onCollect(blockID)) continue
                     }
                     if (dist < MAGNET_RADIUS && dist > 1e-4) {
                         magnetized = true
@@ -149,27 +152,39 @@ export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => 
                     }
                 }
 
-                if (!magnetized && !item.grounded) {
-                    item.vy += GRAVITY * dt
-                    item.x += item.vx * dt
-                    item.y += item.vy * dt
-                    item.z += item.vz * dt
+                if (!magnetized) {
+                    const bx = Math.floor(item.x)
+                    const bz = Math.floor(item.z)
+                    // Check the block directly beneath the resting hover height (top + 0.24).
+                    const supportY = Math.floor(item.y - 0.26)
+                    const solidBelow = noa.getBlock(bx, supportY, bz) !== AIR
 
-                    const belowY = Math.floor(item.y - DROP_SIZE * 0.5)
-                    const solidBelow = noa.getBlock(Math.floor(item.x), belowY, Math.floor(item.z)) !== AIR
-                    const floorY = solidBelow ? belowY + 1 + 0.24 : item.restY
-                    if (item.y <= floorY && item.vy <= 0) {
-                        item.y = floorY
-                        item.restY = floorY
-                        if (Math.abs(item.vy) > 1.8) {
-                            item.vy *= -0.28
-                            item.vx *= 0.55
-                            item.vz *= 0.55
-                        } else {
-                            item.vy = 0
-                            item.vx = 0
-                            item.vz = 0
-                            item.grounded = true
+                    // If the block under a grounded item is mined away, let it fall again.
+                    if (item.grounded && !solidBelow) item.grounded = false
+
+                    if (!item.grounded) {
+                        item.vy += GRAVITY * dt
+                        item.x += item.vx * dt
+                        item.y += item.vy * dt
+                        item.z += item.vz * dt
+
+                        const hitY = Math.floor(item.y - 0.24)
+                        const hasFloor = noa.getBlock(Math.floor(item.x), hitY, Math.floor(item.z)) !== AIR
+                        if (hasFloor && item.vy <= 0) {
+                            const floorY = hitY + 1 + 0.24
+                            if (item.y <= floorY) {
+                                item.y = floorY
+                                if (Math.abs(item.vy) > 1.8) {
+                                    item.vy *= -0.28
+                                    item.vx *= 0.55
+                                    item.vz *= 0.55
+                                } else {
+                                    item.vy = 0
+                                    item.vx = 0
+                                    item.vz = 0
+                                    item.grounded = true
+                                }
+                            }
                         }
                     }
                 }
@@ -207,8 +222,10 @@ export function createDroppedItems(noa: Engine, onCollect: (blockID: number) => 
                 mesh.isVisible = false
                 continue
             }
-            mesh.thinInstanceSetBuffer('matrix', matrices, 16, false)
+            // Update thinInstanceCount BEFORE thinInstanceBufferUpdated so Babylon
+            // uploads the full new count instead of only the previous frame's count.
             mesh.thinInstanceCount = write
+            mesh.thinInstanceBufferUpdated('matrix')
             mesh.isVisible = true
         }
     })

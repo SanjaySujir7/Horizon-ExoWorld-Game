@@ -151,7 +151,7 @@ async function launch(key: string, world: WorldSave): Promise<void> {
         } catch (error) {
             console.warn('Could not remember the last world', error)
         }
-        startWorld(key, { ...world, dugBlocks: edits })
+        startWorld(key, { ...world, blockEdits: edits })
         setup.close()
         document.querySelector('main')!.remove()
         document.querySelector<HTMLElement>('#hud')!.hidden = false

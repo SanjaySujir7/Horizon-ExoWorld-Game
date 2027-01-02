@@ -1,7 +1,9 @@
+import type { Engine } from 'noa-engine'
 import type { GameModeController } from '../session/gameMode'
 import type { DayNightControls } from '../world/dayNight'
 
 export interface DevMenuDeps {
+    noa: Engine
     dayNight: DayNightControls
     gameMode: GameModeController
 }
@@ -104,7 +106,7 @@ function injectStyles(): void {
  * Self-contained, removable developer overlay toggled with backquote (`) or F8.
  * To remove completely: delete this file and its single call in startWorld.ts.
  */
-export function enableDevMenu({ dayNight, gameMode }: DevMenuDeps): () => void {
+export function enableDevMenu({ noa, dayNight, gameMode }: DevMenuDeps): () => void {
     injectStyles()
 
     const panel = document.createElement('div')
@@ -210,6 +212,65 @@ export function enableDevMenu({ dayNight, gameMode }: DevMenuDeps): () => void {
     modeRow.append(modeBtn)
     modeSec.append(modeRow)
 
+    // --- FPS Limiter & Readout ---
+    const fpsReadout = document.createElement('span')
+    const fpsSec = addSection('FPS', fpsReadout)
+
+    const shell = (noa.container as unknown as {
+        _shell?: { maxRenderRate?: number }
+    })._shell
+    let fpsLimit = 0 // 0 = unlimited (native micro-game-shell maxRenderRate)
+    let sampleStart = performance.now()
+    let sampleFrames = 0
+    let measuredFps = 0
+    let measuredFrameMs = 0
+
+    const events = noa as unknown as {
+        on(event: 'beforeRender', listener: (dt: number) => void): void
+    }
+    events.on('beforeRender', () => {
+        const now = performance.now()
+        sampleFrames++
+        const elapsed = now - sampleStart
+        if (elapsed >= 500) {
+            measuredFps = Math.round((sampleFrames * 1000) / elapsed)
+            measuredFrameMs = elapsed / sampleFrames
+            sampleFrames = 0
+            sampleStart = now
+        }
+    })
+
+    const fpsRow = document.createElement('div')
+    fpsRow.className = 'dev-row'
+    const fpsButtons: Array<[number, HTMLButtonElement]> = []
+    for (const limit of [30, 60, 120, 0]) {
+        const btn = document.createElement('button')
+        btn.className = 'dev-btn'
+        btn.textContent = limit === 0 ? 'Max' : String(limit)
+        btn.addEventListener('click', () => {
+            fpsLimit = limit
+            if (shell) shell.maxRenderRate = limit
+            sampleStart = performance.now()
+            sampleFrames = 0
+            sync()
+        })
+        fpsButtons.push([limit, btn])
+        fpsRow.append(btn)
+    }
+    fpsSec.append(fpsRow)
+
+    const hudFpsRow = document.createElement('div')
+    hudFpsRow.className = 'dev-row'
+    const hudFpsBtn = document.createElement('button')
+    hudFpsBtn.className = 'dev-btn'
+    hudFpsBtn.addEventListener('click', () => {
+        const counter = document.getElementById('noa_fps')
+        if (counter) counter.hidden = !counter.hidden
+        sync()
+    })
+    hudFpsRow.append(hudFpsBtn)
+    fpsSec.append(hudFpsRow)
+
     const hint = document.createElement('div')
     hint.className = 'dev-hint'
     hint.textContent = 'Toggle: ` or F8  ·  Future tools plug in here'
@@ -231,14 +292,28 @@ export function enableDevMenu({ dayNight, gameMode }: DevMenuDeps): () => void {
         const creative = gameMode.isCreative()
         modeBtn.textContent = `Mode: ${creative ? 'Creative' : 'Survival'}`
         modeBtn.classList.toggle('active', creative)
+
+        fpsReadout.textContent = measuredFps > 0
+            ? `${measuredFps} FPS · ${measuredFrameMs.toFixed(1)} ms`
+            : '—'
+        for (const [limit, btn] of fpsButtons) {
+            btn.classList.toggle('active', fpsLimit === limit)
+        }
+        const counter = document.getElementById('noa_fps')
+        const hudVisible = counter ? !counter.hidden : false
+        hudFpsBtn.textContent = `HUD FPS: ${hudVisible ? 'On' : 'Off'}`
+        hudFpsBtn.classList.toggle('active', hudVisible)
     }
 
     const setOpen = (next: boolean) => {
         open = next
         panel.hidden = !open
         if (open) {
+            document.documentElement.dataset.devMenuOpen = '1'
             document.exitPointerLock?.()
             sync()
+        } else {
+            delete document.documentElement.dataset.devMenuOpen
         }
     }
 
@@ -258,6 +333,7 @@ export function enableDevMenu({ dayNight, gameMode }: DevMenuDeps): () => void {
     }, 150)
 
     return () => {
+        if (shell) shell.maxRenderRate = 0
         window.removeEventListener('keydown', onKeyDown)
         window.clearInterval(timer)
         panel.remove()

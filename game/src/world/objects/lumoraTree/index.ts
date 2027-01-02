@@ -25,10 +25,15 @@ function hashInt(seed: number, x: number, z: number, salt: number): number {
 const hash01 = (seed: number, x: number, z: number, salt: number) =>
     hashInt(seed, x, z, salt) / 4294967296
 
+type IndexedTreeStructure = {
+    chunkSize: number
+    buckets: Map<string, number[]>
+}
+
 /** Generates ancient Lumora Trees deterministically so they can cross chunk boundaries. */
 export function createLumoraTrees(seed: number, columnAt: ColumnLookup, maxY: number) {
     const treeCache = new Map<string, LumoraTree | null>()
-    const structureCache = new Map<LumoraTree, TreeStructure>()
+    const structureCache = new Map<LumoraTree, IndexedTreeStructure>()
 
     function treeAtCell(cx: number, cz: number): LumoraTree | null {
         const key = `${cx},${cz}`
@@ -54,21 +59,46 @@ export function createLumoraTrees(seed: number, columnAt: ColumnLookup, maxY: nu
         return tree
     }
 
-    function structureFor(tree: LumoraTree): TreeStructure {
+    function indexStructureByChunk(tree: LumoraTree, structure: TreeStructure, size: number): IndexedTreeStructure {
+        const { bias, offsetMask } = TREE_PACKING
+        const buckets = new Map<string, number[]>()
+        const packedBlocks = structure.blocks
+        for (let i = 0; i < packedBlocks.length; i++) {
+            const packed = packedBlocks[i]
+            const key = packed & offsetMask
+            const rest = key >> 7
+            const dx = (rest >> 7) - bias
+            const dz = (rest & 0x7f) - bias
+            const dy = (key & 0x7f) - bias
+            const ox = Math.floor((tree.x + dx) / size) * size
+            const oy = Math.floor((tree.baseY + dy) / size) * size
+            const oz = Math.floor((tree.z + dz) / size) * size
+            const chunkKey = `${ox},${oy},${oz}`
+            let list = buckets.get(chunkKey)
+            if (!list) {
+                list = []
+                buckets.set(chunkKey, list)
+            }
+            list.push(packed)
+        }
+        return { chunkSize: size, buckets }
+    }
+
+    function structureFor(tree: LumoraTree, size: number): IndexedTreeStructure {
         const cached = structureCache.get(tree)
-        if (cached) {
+        if (cached && cached.chunkSize === size) {
             // Refresh recency so trees shared by nearby vertical chunks stay warm.
             structureCache.delete(tree)
             structureCache.set(tree, cached)
             return cached
         }
-        const structure = buildTreeStructure(tree, columnAt)
+        const indexed = indexStructureByChunk(tree, buildTreeStructure(tree, columnAt), size)
         if (structureCache.size >= STRUCTURE_CACHE_LIMIT) {
             const oldest = structureCache.keys().next().value
             if (oldest !== undefined) structureCache.delete(oldest)
         }
-        structureCache.set(tree, structure)
-        return structure
+        structureCache.set(tree, indexed)
+        return indexed
     }
 
     function treesInChunk(x: number, y: number, z: number, size: number): LumoraTree[] {
@@ -95,13 +125,12 @@ export function createLumoraTrees(seed: number, columnAt: ColumnLookup, maxY: nu
     }
 
     function stampChunk(voxels: Uint16Array, x0: number, y0: number, z0: number, size: number, trees: LumoraTree[]): boolean {
-        const maxX = x0 + size - 1
-        const maxY = y0 + size - 1
-        const maxZ = z0 + size - 1
+        const chunkKey = `${x0},${y0},${z0}`
         const { bias, leafShift, offsetMask } = TREE_PACKING
         let placed = false
         for (const tree of trees) {
-            const packedBlocks = structureFor(tree).blocks
+            const packedBlocks = structureFor(tree, size).buckets.get(chunkKey)
+            if (!packedBlocks) continue
             for (let i = 0; i < packedBlocks.length; i++) {
                 const packed = packedBlocks[i]
                 const key = packed & offsetMask
@@ -109,13 +138,7 @@ export function createLumoraTrees(seed: number, columnAt: ColumnLookup, maxY: nu
                 const dx = (rest >> 7) - bias
                 const dz = (rest & 0x7f) - bias
                 const dy = (key & 0x7f) - bias
-                const wx = tree.x + dx
-                if (wx < x0 || wx > maxX) continue
-                const wy = tree.baseY + dy
-                if (wy < y0 || wy > maxY) continue
-                const wz = tree.z + dz
-                if (wz < z0 || wz > maxZ) continue
-                const index = ((wx - x0) * size + wy - y0) * size + wz - z0
+                const index = ((tree.x + dx - x0) * size + tree.baseY + dy - y0) * size + tree.z + dz - z0
                 if (voxels[index] !== AIR) continue
                 voxels[index] = packed >>> leafShift
                 placed = true

@@ -43,6 +43,10 @@ export function createBreakParticles(noa: Engine) {
     const colors = new Float32Array(MAX_PARTICLES * 4)
     const pool: Particle[] = []
     const local = [0, 0, 0]
+    // Initialize dynamic GPU buffers once; update in place via thinInstanceBufferUpdated.
+    box.thinInstanceSetBuffer('matrix', matrices, 16, false)
+    box.thinInstanceSetBuffer('color', colors, 4, false)
+    box.thinInstanceCount = 0
 
     function spawn(bx: number, by: number, bz: number, rgb: number): void {
         const baseR = ((rgb >> 16) & 255) / 255
@@ -142,9 +146,11 @@ export function createBreakParticles(noa: Engine) {
             box.isVisible = false
             return
         }
-        box.thinInstanceSetBuffer('matrix', matrices, 16, false)
-        box.thinInstanceSetBuffer('color', colors, 4, false)
+        // Update thinInstanceCount BEFORE thinInstanceBufferUpdated so Babylon
+        // uploads all active particles instead of the previous frame's count.
         box.thinInstanceCount = write
+        box.thinInstanceBufferUpdated('matrix')
+        box.thinInstanceBufferUpdated('color')
         box.isVisible = true
     })
 

@@ -179,10 +179,11 @@ function writeMatrix(out: Float32Array, index: number, localPos: number[], scale
 /**
  * Renders deterministic seeded short grass, tall grass, and glowing alien
  * mushrooms strictly on top of loaded `luminous_grass` blocks near the player
- * (3 draw calls total via ThinInstance).
+ * using per-chunk caching and in-place ThinInstance buffer updates (3 draw calls total).
  */
-export function enableLuminousGrass(noa: Engine, seed: number): () => void {
+export function enableLuminousGrass(noa: Engine, seed: number): (wx?: number, wz?: number) => void {
     const scene = noa.rendering.getScene()
+    const COL_SIZE = 16
 
     const shortMesh = createCrossedQuadMesh(
         noa, 'luminous-tuft-short', 0.64, 0.40,
@@ -207,6 +208,18 @@ export function enableLuminousGrass(noa: Engine, seed: number): () => void {
     const shortMatrices = new Float32Array(MAX_SHORT * 16)
     const tallMatrices = new Float32Array(MAX_TALL * 16)
     const mushroomMatrices = new Float32Array(MAX_MUSHROOMS * 16)
+    // Allocate dynamic GPU buffers once; subsequent updates call thinInstanceBufferUpdated.
+    shortMesh.thinInstanceSetBuffer('matrix', shortMatrices, 16, false)
+    tallMesh.thinInstanceSetBuffer('matrix', tallMatrices, 16, false)
+    mushroomMesh.thinInstanceSetBuffer('matrix', mushroomMatrices, 16, false)
+    shortMesh.thinInstanceCount = 0
+    tallMesh.thinInstanceCount = 0
+    mushroomMesh.thinInstanceCount = 0
+
+    type FloraSpot = { x: number; y: number; z: number; kind: 1 | 2 | 3 }
+    // Cache flora positions per 16x16 horizontal chunk so digging/placing only
+    // re-scans the single affected column chunk instead of all 6,077 columns.
+    const chunkCache = new Map<string, FloraSpot[]>()
     const localPos = [0, 0, 0]
 
     let lastCellX = Number.NaN
@@ -217,60 +230,92 @@ export function enableLuminousGrass(noa: Engine, seed: number): () => void {
     let lastOffsetZ = noa.worldOriginOffset[2]
     let dirty = true
 
-    function upload(mesh: Mesh, buffer: Float32Array, count: number): void {
-        mesh.thinInstanceSetBuffer('matrix', buffer, 16, false)
+    function upload(mesh: Mesh, count: number): void {
         mesh.thinInstanceCount = count
+        if (count > 0) mesh.thinInstanceBufferUpdated('matrix')
         mesh.isVisible = count > 0
     }
 
-    function rebuild(px: number, py: number, pz: number): void {
-        const cx = Math.floor(px)
-        const cy = Math.floor(py)
-        const cz = Math.floor(pz)
-        const minY = cy - 16
-        const maxY = cy + 20
-        let nShort = 0
-        let nTall = 0
-        let nMush = 0
-
-        for (let dx = -RENDER_RADIUS; dx <= RENDER_RADIUS; dx++) {
-            const wx = cx + dx
-            for (let dz = -RENDER_RADIUS; dz <= RENDER_RADIUS; dz++) {
-                const dist = Math.hypot(dx, dz)
-                if (dist > RENDER_RADIUS) continue
-                const wz = cz + dz
-
+    function scanColumnChunk(cx: number, cz: number, minY: number, maxY: number): FloraSpot[] {
+        const spots: FloraSpot[] = []
+        const startX = cx * COL_SIZE
+        const startZ = cz * COL_SIZE
+        for (let lx = 0; lx < COL_SIZE; lx++) {
+            const wx = startX + lx
+            for (let lz = 0; lz < COL_SIZE; lz++) {
+                const wz = startZ + lz
                 const mushRoll = scatterHash(seed, wx, wz, 0x3a91)
                 const tallRoll = scatterHash(seed, wx, wz, 0x7b21)
                 const shortRoll = scatterHash(seed, wx, wz)
 
                 let kind: 0 | 1 | 2 | 3 = 0 // 1=short, 2=tall, 3=mushroom
-                if (mushRoll < MUSHROOM_DENSITY && nMush < MAX_MUSHROOMS) kind = 3
-                else if (tallRoll < TALL_GRASS_DENSITY && nTall < MAX_TALL) kind = 2
-                else if (shortRoll < SHORT_GRASS_DENSITY && nShort < MAX_SHORT) kind = 1
+                if (mushRoll < MUSHROOM_DENSITY) kind = 3
+                else if (tallRoll < TALL_GRASS_DENSITY) kind = 2
+                else if (shortRoll < SHORT_GRASS_DENSITY) kind = 1
                 if (kind === 0) continue
-
-                const fade = dist <= FADE_START
-                    ? 1
-                    : Math.max(0, 1 - (dist - FADE_START) / (RENDER_RADIUS - FADE_START))
-                if (fade <= 0.05) continue
 
                 for (let wy = maxY; wy >= minY; wy--) {
                     if (noa.getBlock(wx, wy, wz) !== BLOCK.luminous_grass) continue
                     if (noa.getBlock(wx, wy + 1, wz) !== AIR) break
-
-                    noa.globalToLocal([wx + 0.5, wy + 1, wz + 0.5], null, localPos)
-                    if (kind === 3) writeMatrix(mushroomMatrices, nMush++, localPos, fade)
-                    else if (kind === 2) writeMatrix(tallMatrices, nTall++, localPos, fade)
-                    else writeMatrix(shortMatrices, nShort++, localPos, fade)
+                    spots.push({ x: wx + 0.5, y: wy + 1, z: wz + 0.5, kind })
                     break
                 }
             }
         }
+        return spots
+    }
 
-        upload(shortMesh, shortMatrices, nShort)
-        upload(tallMesh, tallMatrices, nTall)
-        upload(mushroomMesh, mushroomMatrices, nMush)
+    function rebuild(px: number, py: number, pz: number): void {
+        const minCx = Math.floor((px - RENDER_RADIUS) / COL_SIZE)
+        const maxCx = Math.floor((px + RENDER_RADIUS) / COL_SIZE)
+        const minCz = Math.floor((pz - RENDER_RADIUS) / COL_SIZE)
+        const maxCz = Math.floor((pz + RENDER_RADIUS) / COL_SIZE)
+        const minY = Math.floor(py) - 24
+        const maxY = Math.floor(py) + 28
+        let nShort = 0
+        let nTall = 0
+        let nMush = 0
+
+        // Evict cached chunks well outside render radius to keep memory bounded.
+        if (chunkCache.size > 80) {
+            for (const key of chunkCache.keys()) {
+                const sep = key.indexOf(',')
+                const kx = Number(key.slice(0, sep))
+                const kz = Number(key.slice(sep + 1))
+                if (kx < minCx - 2 || kx > maxCx + 2 || kz < minCz - 2 || kz > maxCz + 2) {
+                    chunkCache.delete(key)
+                }
+            }
+        }
+
+        for (let cx = minCx; cx <= maxCx; cx++) {
+            for (let cz = minCz; cz <= maxCz; cz++) {
+                const key = `${cx},${cz}`
+                let spots = chunkCache.get(key)
+                if (!spots) {
+                    spots = scanColumnChunk(cx, cz, minY, maxY)
+                    chunkCache.set(key, spots)
+                }
+                for (let i = 0; i < spots.length; i++) {
+                    const spot = spots[i]
+                    const dist = Math.hypot(spot.x - px, spot.z - pz)
+                    if (dist > RENDER_RADIUS) continue
+                    const fade = dist <= FADE_START
+                        ? 1
+                        : Math.max(0, 1 - (dist - FADE_START) / (RENDER_RADIUS - FADE_START))
+                    if (fade <= 0.05) continue
+
+                    noa.globalToLocal([spot.x, spot.y, spot.z], null, localPos)
+                    if (spot.kind === 3 && nMush < MAX_MUSHROOMS) writeMatrix(mushroomMatrices, nMush++, localPos, fade)
+                    else if (spot.kind === 2 && nTall < MAX_TALL) writeMatrix(tallMatrices, nTall++, localPos, fade)
+                    else if (spot.kind === 1 && nShort < MAX_SHORT) writeMatrix(shortMatrices, nShort++, localPos, fade)
+                }
+            }
+        }
+
+        upload(shortMesh, nShort)
+        upload(tallMesh, nTall)
+        upload(mushroomMesh, nMush)
         dirty = false
     }
 
@@ -302,8 +347,19 @@ export function enableLuminousGrass(noa: Engine, seed: number): () => void {
         }
     })
 
-    setTimeout(() => { dirty = true }, 400)
-    setTimeout(() => { dirty = true }, 1200)
+    const invalidateAll = () => {
+        chunkCache.clear()
+        dirty = true
+    }
+    setTimeout(invalidateAll, 400)
+    setTimeout(invalidateAll, 1200)
 
-    return () => { dirty = true }
+    return (wx?: number, wz?: number) => {
+        if (typeof wx === 'number' && typeof wz === 'number') {
+            chunkCache.delete(`${Math.floor(wx / COL_SIZE)},${Math.floor(wz / COL_SIZE)}`)
+        } else {
+            chunkCache.clear()
+        }
+        dirty = true
+    }
 }

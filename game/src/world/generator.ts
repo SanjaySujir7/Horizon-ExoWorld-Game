@@ -1,12 +1,13 @@
 import { createAlienTerrain } from './alienTerrain'
 import { terrain } from './terrainConfig'
-import { CURRENT_GENERATOR, type GeneratorVersion } from './generatorVersion'
+import type { GeneratorVersion } from './generatorVersion'
 import * as legacy from './worldgen'
 
 export function createGenerator(seed: number, version: GeneratorVersion) {
     if (version !== 1) {
         const biomeScale = version === 2 ? terrain.legacyBiomeScale : terrain.biomeScale
-        return createAlienTerrain(seed, biomeScale, version === CURRENT_GENERATOR)
+        // Explicit version check so future generator versions never alter saved v4 worlds.
+        return createAlienTerrain(seed, biomeScale, version >= 4)
     }
     return {
         heightAt: (x: number, z: number) => legacy.heightAt(x, z, seed),

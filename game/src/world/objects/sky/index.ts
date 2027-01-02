@@ -1,6 +1,6 @@
 import { ShaderMaterial } from '@babylonjs/core/Materials/shaderMaterial'
 import { Color3 } from '@babylonjs/core/Maths/math.color'
-import { Vector3 } from '@babylonjs/core/Maths/math.vector'
+import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder'
 import type { Engine } from 'noa-engine'
@@ -53,7 +53,7 @@ uniform vec3 cloudShadowColor;
 uniform float skyTime;
 uniform float dayFactor;
 uniform float duskFactor;
-uniform float skyAngle;
+uniform vec2 skySpinCS;
 uniform sampler2D cloudTexture;
 uniform sampler2D blackHoleTexture;
 uniform vec3 blackHoleDirection;
@@ -66,6 +66,18 @@ uniform vec3 planetUp;
 uniform float planetHalfSize;
 
 const float TAU = 6.2831853;
+const vec3 SPIN_AXIS = vec3(0.813055, 0.582187, 0.0);
+const vec3 GAL_NORMAL = vec3(0.420568, 0.720974, -0.550744);
+const vec3 G1_CENTER = vec3(-0.462411, 0.482516, 0.743878);
+const vec3 G1_RIGHT = vec3(0.849285, 0.0, 0.527934);
+const vec3 G1_UP = vec3(0.254736, 0.875887, -0.409793);
+const vec3 G2_CENTER = vec3(0.539757, 0.419811, -0.729672);
+const vec3 G2_RIGHT = vec3(-0.803947, 0.0, -0.594701);
+const vec3 G2_UP = vec3(-0.249662, 0.907611, 0.337506);
+
+vec3 rotatePrecomputed(vec3 v, vec3 k, float c, float s) {
+    return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
+}
 
 vec3 screenBlend(vec3 base, vec3 light) {
     return 1.0 - (1.0 - clamp(base, 0.0, 1.0)) * (1.0 - clamp(light, 0.0, 1.0));
@@ -108,19 +120,11 @@ vec3 starLayer(vec3 dir, float scale, float threshold, float size, float twinkle
     return tint * (core * 1.15 + halo) * twinkle * (0.35 + 0.95 * brightness);
 }
 
-// Rodrigues' rotation formula to spin the deep-space vault with the planet's rotation.
-vec3 rotateAxis(vec3 v, vec3 k, float a) {
-    float c = cos(a);
-    float s = sin(a);
-    return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c);
-}
-
 // Soft tilted grand-design 2-arm spiral galaxy (Andromeda-style).
-vec3 spiralGalaxy(vec3 dir, vec3 center, float radius, float tilt, float spin, vec3 coreCol, vec3 armCol) {
+vec3 spiralGalaxy(vec3 dir, vec3 center, vec3 right, vec3 up, float radius, float tilt, float spin, vec3 coreCol, vec3 armCol) {
     float facing = dot(dir, center);
-    if (facing <= 0.2) return vec3(0.0);
-    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), center));
-    vec3 up = cross(center, right);
+    // Tight bounding cone (~19°) skips galaxy math on >95% of sky pixels.
+    if (facing <= 0.94) return vec3(0.0);
     vec2 p = vec2(dot(dir, right), dot(dir, up)) / facing / radius;
     float ct = cos(spin);
     float st = sin(spin);
@@ -137,11 +141,10 @@ vec3 spiralGalaxy(vec3 dir, vec3 center, float radius, float tilt, float spin, v
 }
 
 // Edge-on dusty lenticular/barred galaxy (Sombrero-style) with a dark equatorial dust lane.
-vec3 edgeGalaxy(vec3 dir, vec3 center, float radius, float roll, vec3 bulgeCol, vec3 diskCol) {
+vec3 edgeGalaxy(vec3 dir, vec3 center, vec3 right, vec3 up, float radius, float roll, vec3 bulgeCol, vec3 diskCol) {
     float facing = dot(dir, center);
-    if (facing <= 0.2) return vec3(0.0);
-    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), center));
-    vec3 up = cross(center, right);
+    // Tight bounding cone (~19°) skips galaxy math on >95% of sky pixels.
+    if (facing <= 0.94) return vec3(0.0);
     vec2 p = vec2(dot(dir, right), dot(dir, up)) / facing / radius;
     float cr = cos(roll);
     float sr = sin(roll);
@@ -172,12 +175,13 @@ void main() {
     // toward the opposite ringed planet.
     float holeAlign = max(0.0, dot(dir, blackHoleDirection));
     float planetAlign = max(0.0, dot(dir, planetDirection));
-    float horizonBand = exp(-pow((height - 0.08) / 0.20, 2.0));
+    float hBand = (height - 0.08) / 0.20;
+    float horizonBand = exp(-(hBand * hBand));
     float orangeBoost = mix(0.68, 1.0, dayFactor) + duskFactor * 0.45;
     float wideOrange = pow(holeAlign, 1.6) * (0.28 + 0.72 * horizonBand);
     sky = screenBlend(sky, vec3(0.95, 0.46, 0.16) * wideOrange * 0.44 * orangeBoost);
     sky = mix(sky, vec3(0.86, 0.44, 0.22), horizonBand * pow(holeAlign, 2.2) * (0.24 + 0.14 * dayFactor + 0.22 * duskFactor));
-    sky = mix(sky, vec3(0.32, 0.50, 0.68), horizonBand * pow(planetAlign, 2.0) * (0.12 + 0.08 * dayFactor));
+    sky = mix(sky, vec3(0.32, 0.50, 0.68), horizonBand * (planetAlign * planetAlign) * (0.12 + 0.08 * dayFactor));
 
     if (dir.y < 0.0) {
         sky = mix(horizonColor, horizonColor * 0.78, clamp(-dir.y * 2.0, 0.0, 1.0));
@@ -187,11 +191,8 @@ void main() {
     // (completely invisible during dawn and daytime).
     float nightFactor = smoothstep(0.48, 0.94, 1.0 - dayFactor);
     if (nightFactor > 0.01 && dir.y > 0.01) {
-        // Rotate the deep-space vault around the same tilted East->West axis,
-        // anchored at midnight (0.75 * TAU = 4.71239) so the nebula band and
-        // both galaxies sit prominently overhead at night.
-        vec3 spinAxis = normalize(vec3(0.81, 0.58, 0.0));
-        vec3 sdir = rotateAxis(dir, spinAxis, skyAngle - 4.71239);
+        // Rotate the deep-space vault using CPU-precomputed cos/sin anchored at midnight.
+        vec3 sdir = rotatePrecomputed(dir, SPIN_AXIS, skySpinCS.x, skySpinCS.y);
 
         float horizonVis = smoothstep(0.01, 0.20, dir.y);
         float holeClear = smoothstep(0.12, 0.48, 1.0 - holeAlign);
@@ -199,8 +200,7 @@ void main() {
 
         // Sweeping tilted galactic plane across the sky.
         // Integer U multipliers (2.0 / 4.0) prevent any vertical seam across atan() wrap.
-        vec3 galNormal = normalize(vec3(0.42, 0.72, -0.55));
-        float galDist = dot(sdir, galNormal);
+        float galDist = dot(sdir, GAL_NORMAL);
         float galBand = exp(-(galDist * galDist) / (0.21 * 0.21));
         vec2 gUv = vec2(atan(sdir.x, sdir.z) / TAU + 0.5, asin(clamp(sdir.y, -1.0, 1.0)) / 3.14159 + 0.5);
         float gNoise1 = texture2D(cloudTexture, vec2(gUv.x * 2.0 + 0.13, gUv.y * 2.0 + 0.27)).r;
@@ -214,15 +214,13 @@ void main() {
         // Two distinct galaxies positioned visibly above the horizon at night:
         // a blue-gold Andromeda-style spiral and an edge-on dusty Sombrero galaxy.
         vec3 g1 = spiralGalaxy(
-            sdir,
-            normalize(vec3(-0.46, 0.48, 0.74)),
+            sdir, G1_CENTER, G1_RIGHT, G1_UP,
             0.068, 0.44, 0.65,
             vec3(1.0, 0.86, 0.66),
             vec3(0.40, 0.64, 1.0)
         );
         vec3 g2 = edgeGalaxy(
-            sdir,
-            normalize(vec3(0.54, 0.42, -0.73)),
+            sdir, G2_CENTER, G2_RIGHT, G2_UP,
             0.058, -0.34,
             vec3(1.0, 0.82, 0.74),
             vec3(0.46, 0.84, 0.88)
@@ -237,11 +235,12 @@ void main() {
         sky += stars * skyVis;
     }
 
-    // Subtle alien aurora-like mist ribbon drifting across the upper sky (vivid at night).
-    if (dir.y > 0.08) {
+    // Subtle alien aurora-like mist ribbon (skip pixels outside the visible band).
+    if (dir.y > 0.14 && dir.y < 0.72) {
         vec2 aUv = vec2(atan(dir.x, dir.z) / TAU + 0.5, dir.y);
         float wave = texture2D(cloudTexture, vec2(aUv.x * 2.0 + skyTime * 0.002, aUv.y * 1.4)).r;
-        float veil = exp(-pow((aUv.y - 0.42 - (wave - 0.5) * 0.16) / 0.10, 2.0)) * smoothstep(0.32, 0.72, wave);
+        float aDist = (aUv.y - 0.42 - (wave - 0.5) * 0.16) / 0.10;
+        float veil = exp(-(aDist * aDist)) * smoothstep(0.32, 0.72, wave);
         float auroraStrength = mix(0.30, 0.12, dayFactor);
         sky += mix(vec3(0.24, 0.44, 0.62), vec3(0.50, 0.26, 0.64), aUv.x) * veil * auroraStrength;
     }
@@ -253,7 +252,7 @@ void main() {
     // Pre-baked Schwarzschild black hole: single texture lookup per frame
     // (RGB = glowing filmic plasma, A = event-horizon occlusion mask).
     float holeFacing = dot(dir, blackHoleDirection);
-    if (holeFacing > 0.0) {
+    if (holeFacing > 0.25) {
         vec2 p = vec2(dot(dir, blackHoleRight), dot(dir, blackHoleUp)) / holeFacing / blackHoleHalfSize;
         // Outer orange atmospheric bloom sits outside the texture patch box so it
         // fades smoothly to zero with no rectangular clipping edge.
@@ -290,8 +289,10 @@ void main() {
             float ringR = length(vec2(pq.x, pq.y / 0.23));
             float ringEnv = smoothstep(0.49, 0.54, ringR) * (1.0 - smoothstep(1.06, 1.24, ringR));
             float innerFade = mix(0.42, 1.0, smoothstep(0.49, 0.64, ringR));
-            float cassini = 1.0 - 0.88 * exp(-pow((ringR - 0.86) / 0.018, 2.0));
-            float encke = 1.0 - 0.48 * exp(-pow((ringR - 1.01) / 0.008, 2.0));
+            float cDist = (ringR - 0.86) / 0.018;
+            float eDist = (ringR - 1.01) / 0.008;
+            float cassini = 1.0 - 0.88 * exp(-(cDist * cDist));
+            float encke = 1.0 - 0.48 * exp(-(eDist * eDist));
             float rNoise1 = texture2D(cloudTexture, vec2(ringR * 2.4, 0.17)).r;
             float rNoise2 = texture2D(cloudTexture, vec2(ringR * 5.6 + 0.31, 0.53)).g;
             float fineRings = 0.58 + 0.42 * (rNoise1 * 0.65 + rNoise2 * 0.35);
@@ -398,7 +399,7 @@ export function startAlienSky(noa: Engine): SkyCycleTarget {
             'skyTime',
             'dayFactor',
             'duskFactor',
-            'skyAngle',
+            'skySpinCS',
             'blackHoleDirection',
             'blackHoleRight',
             'blackHoleUp',
@@ -421,6 +422,7 @@ export function startAlienSky(noa: Engine): SkyCycleTarget {
     const rotPlRight = new Vector3(-1, 0, 0)
     const rotPlUp = new Vector3(0, 1, 0)
 
+    const spinCS = new Vector2(0, 1)
     const updateOrbits = (timeOfDay: number) => {
         const bhAngle = timeOfDay * Math.PI * 2
         const bhS = Math.sin(bhAngle)
@@ -446,7 +448,8 @@ export function startAlienSky(noa: Engine): SkyCycleTarget {
         Vector3.CrossToRef(WORLD_UP, rotPlDir, rotPlRight).normalize()
         Vector3.CrossToRef(rotPlDir, rotPlRight, rotPlUp).normalize()
 
-        material.setFloat('skyAngle', bhAngle)
+        spinCS.set(Math.cos(bhAngle - 4.712389), Math.sin(bhAngle - 4.712389))
+        material.setVector2('skySpinCS', spinCS)
         material.setVector3('blackHoleDirection', rotBhDir)
         material.setVector3('blackHoleRight', rotBhRight)
         material.setVector3('blackHoleUp', rotBhUp)
@@ -480,7 +483,7 @@ export function startAlienSky(noa: Engine): SkyCycleTarget {
 
     const sky = CreateSphere('alien-sky', {
         diameter: SKY_RADIUS * 2,
-        segments: 32,
+        segments: 20,
         sideOrientation: Mesh.BACKSIDE,
     }, scene)
     sky.material = material

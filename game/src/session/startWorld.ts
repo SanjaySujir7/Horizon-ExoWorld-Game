@@ -14,7 +14,7 @@ import { CLASSIC_RENDER_OPTIONS, SKY_HORIZON_COLOR } from '../world/classicLook'
 import { enableDigging } from '../player/digging'
 import { enableBlockOutline } from '../player/blockOutline'
 import { enableFootsteps } from '../audio/footsteps'
-import { recordDig } from '../world/dugBlocks'
+import { recordBlockEdit, recordDig } from '../world/dugBlocks'
 import { enableLuminousGrass } from '../world/objects/luminousGrass'
 import { createHotbar } from '../ui/hotbar'
 import { createDroppedItems } from '../player/droppedItems'
@@ -24,12 +24,11 @@ import { enableAstronautCharacter } from '../player/astronaut'
 import { enableGameMode } from './gameMode'
 import { enableDevMenu } from '../ui/devMenu'
 
-// Noa's chunk pipeline defaults are conservative (5ms/tick, 3ms/render, 50
-// pending chunks). These raise the per-frame CPU budget so the world fills in
-// quickly, while keeping queues bounded.
-const MAX_PROCESSING_PER_TICK = 20                // ms
-const MAX_PROCESSING_PER_RENDER = 8               // ms
-const MAX_CHUNKS_PENDING = 300
+// Keep combined tick + render chunk budgets inside a 16.67ms 60 FPS frame
+// so exploring doesn't cause min-FPS dips to 30-40.
+const MAX_PROCESSING_PER_TICK = 7                 // ms
+const MAX_PROCESSING_PER_RENDER = 3               // ms
+const MAX_CHUNKS_PENDING = 128
 // With NOA's default player mass and gravity this clears one block, but not two.
 const PLAYER_JUMP_IMPULSE = 7.5
 // Classic Minecraft speeds (blocks/s).
@@ -56,7 +55,7 @@ export function startWorld(key: string, world: WorldSave): void {
     })
     setDistanceFog(noa, renderDistance, chunkSize)
     const sky = startAlienSky(noa)
-    const dayNight = enableDayNightCycle(noa, sky)
+    const dayNight = enableDayNightCycle(noa, sky, { timeOfDay: world.timeOfDay, day: world.day })
     const movement = noa.entities.getMovement(noa.playerEntity)
     movement.airJumps = 0
     movement.jumpTime = 0
@@ -109,19 +108,29 @@ export function startWorld(key: string, world: WorldSave): void {
     ;(window as unknown as { __noa: Engine }).__noa = noa
 
     registerBlocks(noa, generatorVersion)
-    const edits = world.dugBlocks ??= {}
+    const edits = world.blockEdits ??= {}
     const getChunkCount = startChunkStreaming(noa, seed, generatorVersion, edits)
     const refreshGrass = generatorVersion !== 1 ? enableLuminousGrass(noa, seed) : () => {}
-    const hotbar = createHotbar()
-    const drops = createDroppedItems(noa, (blockID) => { hotbar.add(blockID) })
-    const autosave = startAutosave(noa, key, world)
+    let markMetaDirty = () => {}
+    const hotbar = createHotbar({
+        slots: world.inventory,
+        selected: world.selectedSlot,
+        onChange: () => markMetaDirty(),
+    })
+    const drops = createDroppedItems(noa, (blockID) => hotbar.add(blockID))
+    const autosave = startAutosave(noa, key, world, {
+        inventory: hotbar.getState,
+        time: () => ({ timeOfDay: dayNight.getTime(), day: dayNight.getDay() }),
+    })
+    markMetaDirty = autosave.markMetaDirty
     enableDigging(noa, (x, y, z, blockID) => {
         autosave.markChunkDirty(recordDig(edits, chunkSize, x, y, z))
         drops.spawn(x, y, z, blockID)
-        refreshGrass()
+        refreshGrass(x, z)
     }, gameMode.isCreative)
-    enablePlacing(noa, hotbar, () => {
-        refreshGrass()
+    enablePlacing(noa, hotbar, (x, y, z, blockID) => {
+        autosave.markChunkDirty(recordBlockEdit(edits, chunkSize, x, y, z, blockID))
+        refreshGrass(x, z)
     }, gameMode.isCreative)
     enableFootsteps(noa)
     enableBlockOutline(noa)
@@ -134,5 +143,5 @@ export function startWorld(key: string, world: WorldSave): void {
         dayNight.getLabel,
     )
     // Dev menu (removable: delete this line, the import above, and game/src/ui/devMenu.ts).
-    enableDevMenu({ dayNight, gameMode })
+    enableDevMenu({ noa, dayNight, gameMode })
 }

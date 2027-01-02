@@ -3,7 +3,13 @@ import { AIR, BLOCK, getBlockColor, getBlockName, getBlockTexture } from '../wor
 const SLOT_COUNT = 9
 const MAX_STACK = 64
 
-type Slot = { blockID: number; count: number }
+export type InventorySlot = { blockID: number; count: number }
+
+export type HotbarInit = {
+    slots?: readonly InventorySlot[]
+    selected?: number
+    onChange?: () => void
+}
 
 const hex = (rgb: number) => `#${rgb.toString(16).padStart(6, '0')}`
 
@@ -11,13 +17,21 @@ const hex = (rgb: number) => `#${rgb.toString(16).padStart(6, '0')}`
  * Classic 9-slot bottom hotbar for holding mined blocks.
  * Supports number keys 1-9 and mouse wheel selection.
  */
-export function createHotbar() {
+export function createHotbar(init: HotbarInit = {}) {
     const container = document.getElementById('hotbar') as HTMLDivElement | null
     const slotsEl = document.getElementById('hotbar-slots') as HTMLDivElement | null
     const labelEl = document.getElementById('hotbar-label') as HTMLDivElement | null
 
-    const slots: Slot[] = Array.from({ length: SLOT_COUNT }, () => ({ blockID: AIR, count: 0 }))
-    let selected = 0
+    const slots: InventorySlot[] = Array.from({ length: SLOT_COUNT }, (_, i) => {
+        const saved = init.slots?.[i]
+        if (saved && saved.blockID !== AIR && saved.count > 0) {
+            return { blockID: saved.blockID, count: Math.min(MAX_STACK, saved.count) }
+        }
+        return { blockID: AIR, count: 0 }
+    })
+    let selected = typeof init.selected === 'number' && init.selected >= 0 && init.selected < SLOT_COUNT
+        ? init.selected
+        : 0
     let labelTimer: number | undefined
 
     const slotNodes: HTMLButtonElement[] = []
@@ -86,6 +100,7 @@ export function createHotbar() {
         selected = next
         renderSlot(prev)
         renderSlot(selected)
+        init.onChange?.()
         const name = slots[selected].blockID !== AIR ? getBlockName(slots[selected].blockID) : ''
         showLabel(name)
     }
@@ -98,6 +113,7 @@ export function createHotbar() {
             if (slot.blockID === blockID && slot.count < MAX_STACK) {
                 slot.count++
                 renderSlot(i)
+                init.onChange?.()
                 return true
             }
         }
@@ -109,6 +125,7 @@ export function createHotbar() {
                 slot.count = 1
                 renderSlot(i)
                 if (i === selected) showLabel(getBlockName(blockID))
+                init.onChange?.()
                 return true
             }
         }
@@ -117,6 +134,7 @@ export function createHotbar() {
 
     window.addEventListener('keydown', (event) => {
         if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
+        if (document.querySelector('dialog[open]')) return
         const code = event.code
         if (code.startsWith('Digit')) {
             const n = Number(code.slice(5))
@@ -141,7 +159,12 @@ export function createHotbar() {
             slot.count--
             if (slot.count <= 0) slot.blockID = AIR
             renderSlot(selected)
+            init.onChange?.()
             return id
         },
+        getState: () => ({
+            slots: slots.map(s => ({ blockID: s.blockID, count: s.count })),
+            selected,
+        }),
     }
 }

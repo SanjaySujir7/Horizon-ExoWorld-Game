@@ -55,6 +55,8 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave
     }
     counter.hidden = !fps.checked
 
+    let savingQuit = false
+
     function pause(): void {
         if (menu.open) return
         noa.setPaused(true)
@@ -62,6 +64,7 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave
         if (document.pointerLockElement) noa.container.setPointerLock(false)
     }
     function resume(): void {
+        if (savingQuit) return
         unlockAudio()
         menu.close()
         noa.setPaused(false)
@@ -76,7 +79,7 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave
         resume()
     })
     document.addEventListener('pointerlockchange', () => {
-        if (!document.pointerLockElement) pause()
+        if (!document.pointerLockElement && !document.documentElement.dataset.devMenuOpen) pause()
     })
     document.addEventListener('keydown', event => {
         if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return
@@ -88,12 +91,15 @@ export function setupPauseMenu(noa: Engine, world: WorldSave, autosave: Autosave
     })
     const saveQuit = document.querySelector<HTMLButtonElement>('#save-quit')!
     saveQuit.addEventListener('click', () => {
+        if (savingQuit) return
+        savingQuit = true
         saveQuit.disabled = true
         void autosave.checkpoint().then(ok => {
             if (ok) {
                 location.reload()
                 return
             }
+            savingQuit = false
             saveQuit.disabled = false
             status.value = 'Could not save. You are still in the world; check browser storage.'
         })

@@ -116,7 +116,11 @@ export interface DayNightControls {
  * Drives the alien day/night cycle on NOA's fixed simulation tick loop.
  * Updates sky colors, clouds, fog/clearColor, ambient light, and directional light.
  */
-export function enableDayNightCycle(noa: Engine, sky: SkyCycleTarget): DayNightControls {
+export function enableDayNightCycle(
+    noa: Engine,
+    sky: SkyCycleTarget,
+    initial?: { timeOfDay?: number; day?: number },
+): DayNightControls {
     const scene = noa.rendering.getScene()
     const light = (noa.rendering as unknown as { light?: DirectionalLight }).light
 
@@ -129,8 +133,12 @@ export function enableDayNightCycle(noa: Engine, sky: SkyCycleTarget): DayNightC
     const ambient: RGB = [0, 0, 0]
     const lightDiffuse: RGB = [0, 0, 0]
 
-    let timeOfDay = INITIAL_TIME_OF_DAY
-    let day = 1
+    let timeOfDay = typeof initial?.timeOfDay === 'number' && Number.isFinite(initial.timeOfDay)
+        ? ((initial.timeOfDay % 1) + 1) % 1
+        : INITIAL_TIME_OF_DAY
+    let day = typeof initial?.day === 'number' && Number.isInteger(initial.day) && initial.day >= 1
+        ? initial.day
+        : 1
     let paused = false
     let speed = 1
 

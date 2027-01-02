@@ -23,7 +23,9 @@ export function enableGameMode(noa: Engine): GameModeController {
     let flying = false
     let lastSpaceMs = 0
     let spaceHeld = false
-    let descendHeld = false
+    let cHeld = false
+    let shiftHeld = false
+    const isDescending = () => cHeld || shiftHeld
 
     const body = noa.entities.getPhysicsBody(noa.playerEntity)
     const movement = noa.entities.getMovement(noa.playerEntity)
@@ -60,21 +62,20 @@ export function enableGameMode(noa: Engine): GameModeController {
             }
             spaceHeld = true
         }
-        if (e.code === 'KeyC' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-            descendHeld = true
-        }
+        if (e.code === 'KeyC') cHeld = true
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftHeld = true
     }, { capture: true })
 
     window.addEventListener('keyup', (e) => {
         if (e.code === 'Space') spaceHeld = false
-        if (e.code === 'KeyC' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-            descendHeld = false
-        }
+        if (e.code === 'KeyC') cHeld = false
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') shiftHeld = false
     }, { capture: true })
 
     window.addEventListener('blur', () => {
         spaceHeld = false
-        descendHeld = false
+        cHeld = false
+        shiftHeld = false
     })
 
     const events = noa as unknown as {
@@ -86,10 +87,11 @@ export function enableGameMode(noa: Engine): GameModeController {
         movement.maxSpeed = FLY_HORIZONTAL_SPEED
         movement.moveForce = FLY_MOVE_FORCE
         // Vertical thrust: Space ascends, Shift/C descends, hover when neither held.
-        const vy = (spaceHeld ? 1 : 0) - (descendHeld ? 1 : 0)
+        const descending = isDescending()
+        const vy = (spaceHeld ? 1 : 0) - (descending ? 1 : 0)
         body.velocity[1] = vy * FLY_VERTICAL_SPEED
         // Auto-exit flight if the player lands firmly while pressing descend.
-        if (descendHeld && body.atRestY() < 0) setFlying(false)
+        if (descending && body.atRestY() < 0) setFlying(false)
     })
 
     return {

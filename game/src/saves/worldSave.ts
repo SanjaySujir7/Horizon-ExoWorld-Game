@@ -1,6 +1,8 @@
 import { SUPPORTED_GENERATORS, type GeneratorVersion } from '../world/generatorVersion'
 import { normalizeRenderDistance } from '../world/streamSettings'
-import { isDugBlocks, type DugBlocks } from '../world/dugBlocks'
+import { AIR } from '../world/blocks'
+import { isDugBlocks, isValidChunkKey, type BlockEdits, type DugBlocks } from '../world/dugBlocks'
+import type { InventorySlot } from '../ui/hotbar'
 import { openDatabase, requestToPromise, STORES, transactionComplete } from './database'
 
 // World IDs keep the legacy prefix so existing localStorage saves can be
@@ -24,7 +26,12 @@ export type WorldSave = {
     /** Horizontal render radius in chunks. Legacy block values are migrated on load. */
     renderDistance?: number
     player: PlayerCheckpoint | null
+    inventory?: InventorySlot[]
+    selectedSlot?: number
+    timeOfDay?: number
+    day?: number
     dugBlocks?: DugBlocks
+    blockEdits?: BlockEdits
 }
 
 /** Metadata persisted in the `worlds` store; chunk edits live in `chunks`. */
@@ -36,6 +43,10 @@ type WorldRecord = {
     chunkSize: number
     renderDistance?: number
     player: PlayerCheckpoint | null
+    inventory?: InventorySlot[]
+    selectedSlot?: number
+    timeOfDay?: number
+    day?: number
     updatedAt: number
 }
 
@@ -43,6 +54,8 @@ type ChunkRecord = {
     worldId: string
     chunkKey: string
     offsets: Uint32Array
+    /** Parallel block IDs for each offset. Absent in legacy dig-only saves (all AIR). */
+    blocks?: Uint32Array
 }
 
 function isWorldKey(key: unknown): key is string {
@@ -55,6 +68,15 @@ function isCheckpoint(value: unknown): value is PlayerCheckpoint {
     return Array.isArray(player.position) && player.position.length === 3 &&
         player.position.every(Number.isFinite) &&
         Number.isFinite(player.heading) && Number.isFinite(player.pitch)
+}
+
+function isInventory(value: unknown): value is InventorySlot[] {
+    return Array.isArray(value) && value.length <= 9 && value.every(slot =>
+        !!slot && typeof slot === 'object' &&
+        Number.isInteger((slot as InventorySlot).blockID) && (slot as InventorySlot).blockID >= 0 &&
+        Number.isInteger((slot as InventorySlot).count) && (slot as InventorySlot).count >= 0 &&
+        (slot as InventorySlot).count <= 64,
+    )
 }
 
 /** Validates and normalizes a world record loaded from storage or legacy JSON. */
@@ -81,6 +103,14 @@ function parseWorld(value: unknown, validateEdits: boolean): WorldSave | null {
         player: raw.player,
     }
     if (renderDistance !== undefined) world.renderDistance = renderDistance
+    if (isInventory(raw.inventory)) world.inventory = raw.inventory.map(s => ({ blockID: s.blockID, count: s.count }))
+    if (typeof raw.selectedSlot === 'number' && Number.isInteger(raw.selectedSlot) && raw.selectedSlot >= 0 && raw.selectedSlot < 9) {
+        world.selectedSlot = raw.selectedSlot
+    }
+    if (typeof raw.timeOfDay === 'number' && Number.isFinite(raw.timeOfDay)) {
+        world.timeOfDay = ((raw.timeOfDay % 1) + 1) % 1
+    }
+    if (typeof raw.day === 'number' && Number.isInteger(raw.day) && raw.day >= 1) world.day = raw.day
     if (validateEdits && raw.dugBlocks !== undefined) world.dugBlocks = raw.dugBlocks
     return world
 }
@@ -96,6 +126,10 @@ function toRecord(id: string, world: WorldSave): WorldRecord {
         updatedAt: Date.now(),
     }
     if (world.renderDistance !== undefined) record.renderDistance = world.renderDistance
+    if (world.inventory !== undefined) record.inventory = world.inventory
+    if (world.selectedSlot !== undefined) record.selectedSlot = world.selectedSlot
+    if (world.timeOfDay !== undefined) record.timeOfDay = world.timeOfDay
+    if (world.day !== undefined) record.day = world.day
     return record
 }
 
@@ -215,21 +249,27 @@ export async function loadWorlds(): Promise<Map<string, WorldSave>> {
     return worlds
 }
 
-/** Loads all sparse block edits for one world into the runtime DugBlocks map. */
-export async function loadWorldEdits(key: string, chunkSize: number): Promise<DugBlocks> {
+/** Loads all sparse block edits for one world into deduplicated per-chunk maps. */
+export async function loadWorldEdits(key: string, chunkSize: number): Promise<BlockEdits> {
     const db = await openDatabase()
     const tx = db.transaction(STORES.chunks, 'readonly')
     const records = await requestToPromise(tx.objectStore(STORES.chunks).getAll(chunkRange(key))) as unknown[]
-    const edits: DugBlocks = {}
+    const edits: BlockEdits = {}
+    const maxOffset = chunkSize ** 3
     for (const record of records) {
         if (!record || typeof record !== 'object') continue
-        const { chunkKey, offsets } = record as Partial<ChunkRecord>
-        if (typeof chunkKey !== 'string' || !(offsets instanceof Uint32Array)) {
+        const { chunkKey, offsets, blocks } = record as Partial<ChunkRecord>
+        if (typeof chunkKey !== 'string' || !isValidChunkKey(chunkKey, chunkSize) || !(offsets instanceof Uint32Array)) {
             console.warn('Skipping invalid chunk edit record for world:', key)
             continue
         }
-        const values = Array.from(offsets)
-        if (values.length && isDugBlocks({ [chunkKey]: values }, chunkSize)) edits[chunkKey] = values
+        const hasBlocks = blocks instanceof Uint32Array && blocks.length === offsets.length
+        const map = new Map<number, number>()
+        for (let i = 0; i < offsets.length; i++) {
+            const offset = offsets[i]
+            if (offset < maxOffset) map.set(offset, hasBlocks ? blocks[i] : AIR)
+        }
+        if (map.size) edits[chunkKey] = map
     }
     return edits
 }
@@ -240,7 +280,7 @@ export function newWorldKey(): string {
 
 /**
  * Atomically saves world metadata and the listed chunk edits. Chunk edits are
- * stored as compact Uint32Array voxel offsets, and removed if they become empty.
+ * stored as parallel Uint32Array offsets + block IDs, and removed if empty.
  */
 export async function saveWorldState(key: string, world: WorldSave, chunkKeys: readonly string[]): Promise<void> {
     if (!isWorldKey(key)) throw new Error('Invalid world key')
@@ -251,9 +291,17 @@ export async function saveWorldState(key: string, world: WorldSave, chunkKeys: r
         tx.objectStore(STORES.worlds).put(toRecord(key, world))
         const chunks = tx.objectStore(STORES.chunks)
         for (const chunkKey of chunkKeys) {
-            const offsets = world.dugBlocks?.[chunkKey]
-            if (offsets?.length) {
-                const record: ChunkRecord = { worldId: key, chunkKey, offsets: new Uint32Array(offsets) }
+            const map = world.blockEdits?.[chunkKey]
+            if (map?.size) {
+                const offsets = new Uint32Array(map.size)
+                const blocks = new Uint32Array(map.size)
+                let i = 0
+                for (const [offset, blockID] of map) {
+                    offsets[i] = offset
+                    blocks[i] = blockID
+                    i++
+                }
+                const record: ChunkRecord = { worldId: key, chunkKey, offsets, blocks }
                 chunks.put(record)
             } else {
                 chunks.delete([key, chunkKey])
